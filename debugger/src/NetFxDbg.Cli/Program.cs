@@ -11,14 +11,15 @@ try
         Console.WriteLine("""
             netfxdbg --interpreter=vscode
             netfxdbg env --json
-            netfxdbg build --project <path> [--mode safe|full] [--config Debug|Release] [--msbuild <path>]
+            netfxdbg build --project <path> [--mode safe|full|clean|rebuild] [--config Debug|Release] [--msbuild <path>]
             netfxdbg run --bitness <x86|x64> (--config <path> --site <name> | --path <dir> --port <port>) [--clr v4.0]
             netfxdbg ps --json
             netfxdbg inspect-app-host --project-root <dir>
             netfxdbg --version | --help
             """); return 0;
     }
-    if (args.SequenceEqual(new[] { "--version" })) { Console.WriteLine("netfxdbg 0.2.0"); return 0; }
+    if (args.SequenceEqual(new[] { "--version" })) { Console.WriteLine("netfxdbg 0.3.0"); return 0; }
+    if (args[0] == "attach") { Console.Error.WriteLine("attach is intended for DAP launch via netfxdbg --interpreter=vscode; use program=netfxdbg and args=[attach, --pid, <PID>]."); return 1; }
     if (args.SequenceEqual(new[] { "env", "--json" })) { Console.WriteLine(JsonSerializer.Serialize(new EnvironmentDiscovery().Discover())); return 0; }
     if (args.SequenceEqual(new[] { "ps", "--json" })) { Console.WriteLine(JsonSerializer.Serialize(new ProcessDiscovery().List())); return 0; }
     var options = LaunchOptions.Parse(args[1..]);
@@ -29,7 +30,7 @@ try
             Console.WriteLine(JsonSerializer.Serialize(new AppHostInspector().Inspect(Required(options, "project-root")))); return 0;
         case "build":
             Check(options, ["project", "mode", "config", "msbuild"]);
-            var mode = options.GetValueOrDefault("mode", "safe") switch { "safe" => BuildMode.Safe, "full" => BuildMode.Full, _ => throw new ArgumentException("--mode must be safe or full.") };
+            var mode = options.GetValueOrDefault("mode", "safe") switch { "safe" => BuildMode.Safe, "full" => BuildMode.Full, "clean" => BuildMode.Clean, "rebuild" => BuildMode.Rebuild, _ => throw new ArgumentException("--mode must be safe, full, clean or rebuild.") };
             var msbuild = options.GetValueOrDefault("msbuild") ?? new EnvironmentDiscovery().SelectBestMsBuild().Path;
             var result = await new MsBuildRunner().BuildAsync(msbuild, Required(options, "project"), mode, options.GetValueOrDefault("config", "Debug"), Console.WriteLine, Console.Error.WriteLine);
             return result.ExitCode;

@@ -31,7 +31,7 @@ NuGet 使用标准全局包缓存，无需设置 `DOTNET_CLI_HOME` 或 `NUGET_PA
 
 ## Release 安装与 Global Tool
 
-在仓库根目录执行 `pwsh -File debugger/scripts/install-local.ps1`，或在本目录执行 `pwsh -File scripts/install-local.ps1`。脚本以 Release 发布到 `dist/netfxdbg/`，更新 `%LOCALAPPDATA%\ai.l0ng.openidea\tools\netfxdbg\bin\`，并将 `dist/nupkg/netfxdbg.0.2.0.nupkg` 通过 `dotnet tool` 安装到 `%USERPROFILE%\.dotnet\tools\`。支持 `-SkipOpenIdeaTools` 和 `-SkipGlobalTool`；清理仅针对专用暂存及安装目录，不删除 `dist/` 根目录的插件包。
+在仓库根目录执行 `pwsh -File debugger/scripts/install-local.ps1`，或在本目录执行 `pwsh -File scripts/install-local.ps1`。脚本以 Release 发布到 `dist/netfxdbg/`，更新 `%LOCALAPPDATA%\ai.l0ng.openidea\tools\netfxdbg\bin\`，并将 `dist/nupkg/netfxdbg.0.3.0.nupkg` 通过 `dotnet tool` 安装到 `%USERPROFILE%\.dotnet\tools\`。支持 `-SkipOpenIdeaTools` 和 `-SkipGlobalTool`；清理仅针对专用暂存及安装目录，不删除 `dist/` 根目录的插件包。
 
 `dotnet publish -c Release` 和 `dotnet pack -c Release` 会将两个架构引擎分别放入发布目录的 `engines/x86/`、`engines/x64/`。Global Tool 包内对应 `tools/net8.0/any/engines/`；安装后 CLI 通过 `.store` 中的 `AppContext.BaseDirectory` 找到引擎。不要把 DLL 散放在 `.dotnet/tools/`，也不要手工创建 shim。本地安装不依赖 NuGet.org 上已发布的同名包。
 
@@ -55,7 +55,15 @@ OpenIDEA 启动约定示例：
 
 CLI `run` 与 DAP wrapper 的目录模式、AppHost 模式均接受 `--clr v4.0`。`program` 可以是 `netfxdbg` / `netfxdbg.exe` 或其完整路径（包括无 `.exe` 后缀）；省略、空串或纯空白的 `cwd` 均使用当前目录。Stop 可直接发送 `disconnect` 和 `terminateDebuggee: true`，也可先发送 `terminate` 再发送 `disconnect`；适配器会分别应答，直到 disconnect 才关闭通道。
 
-支持启动前延迟断点、运行中替换/清除断点、条件和命中次数（整数、比较或 `% N`）、托管线程、调用栈、局部变量、参数、字符串、数组前 100 项、对象及继承字段、自动属性 backing field 名称整理，以及 `next` / `stepIn` / `stepOut` / `pause` / `continue`。表达式支持标识符、点成员、数组下标和简单比较；不执行目标中的方法或属性 getter。
+支持启动前延迟断点、运行中替换/清除断点、条件和命中次数（整数、比较或 `% N`）、托管线程、调用栈、局部变量、参数、字符串、数组前 100 项、对象及继承字段、自动属性 backing field 名称整理，以及 `next` / `stepIn` / `stepOut` / `pause` / `continue`。
+
+`DataTable`、`DataRow`、`DataSet`、`List<T>`、ArrayList/IList、Collection/ReadOnlyCollection、`Dictionary<K,V>`、`Hashtable` 和 `NameValueCollection` 使用字段读取提供摘要、逻辑节点及 `Raw View`。展开最多显示 100 项，列表与数组下标可直接访问显示范围外的元素。字典、Hashtable 和名称集合索引访问调用目标的真实索引器，遵循集合配置的比较器、缺失键和索引重载语义。Hover 对这些集合索引明确报告不支持，避免执行目标中的比较器或索引器代码。表格按实际行顺序读取当前或正在编辑的记录，保留 `DBNull`、空串和零的差异。
+
+表达式与条件断点支持字段、属性、整数或字符串索引器、`ToString()`、括号、字面量以及 `== != < <= > >= && || ! + - * / % ?. ??`。布尔和空值运算遵循短路规则。Hover 仅使用字段和已支持类型的只读展开，watch/repl 与条件断点可执行 Getter、索引器及 `ToString()`，这些调用会运行目标代码并可能改变目标状态。
+
+函数求值限定于安全托管暂停点，执行预算为 2,000ms。到期即请求 `Abort()`，随后至多使用 200ms 清理预算并尝试 `RudeAbort()`。原生调用暂时无法中止时，错误响应明确报告中止仍在等待，保持目标暂停并保存恢复状态。后续求值、继续或附加分离会先完成中止恢复，恢复后再执行操作。迟到的 EvalComplete/EvalException 通过 output 事件报告，额外 Stop 计数会被配对释放。调试线程状态恢复失败时保存原值并明确报错，后续操作再次尝试恢复。永久阻塞的原生调用需返回后才能恢复继续或分离。
+
+函数求值会使旧变量引用失效，应重新请求 scopes 或 evaluate。客户端声明 `supportsInvalidatedEvent` 时会收到 variables 失效事件，栈帧 ID 在当前暂停期间按线程及栈深度重新解析。
 
 配置完成前引擎保留初始 CLR 停止状态；每个新 AppDomain 会先 Attach，模块加载时关闭 JIT 优化并绑定断点。启动会话使用嵌套 kill-on-close Job；附加会话默认 disconnect 清除断点并分离，保留目标，显式 `terminateDebuggee: true` 才终止目标。
 

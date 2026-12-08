@@ -1,6 +1,6 @@
 id = "kylinyz.netfx-webforms"
 name = ".NET Framework & WebForms"
-version = "0.1.0"
+version = "0.2.0"
 description = "Develop, build, run, and debug .NET Framework 4.5–4.8 ASP.NET Web Forms projects in OpenIDEA with VS MSBuild, IIS Express (x86/x64), and netfxdbg."
 authors = ["kylinyz"]
 homepage = "https://github.com/KylinYZ/openidea-netfx-webforms"
@@ -25,10 +25,11 @@ activation = [
 
 [capabilities]
 required = ["project.read", "storage", "events", "process:netfxdbg"]
-optional = ["editor.read", "net:127.0.0.1", "net:localhost"]
+optional = ["editor.read", "net:127.0.0.1", "net:localhost", "project.write"]
 
 [capabilities.reasons]
 "project.read" = "Read solutions, Web Forms project files, and IIS Express site configuration in the workspace."
+"project.write" = "Create Web Forms item files (.aspx/.ascx/.ashx, code-behind, designer) and register them in the owning .csproj when you run New WebForms Item."
 storage = "Store Web Forms preferences, tool path overrides, and recently selected sites."
 events = "Keep the project and service lists in sync with workspace and run events."
 "process:netfxdbg" = "Use netfxdbg to discover tools, build projects, run IIS Express, and debug .NET Framework applications."
@@ -61,6 +62,26 @@ ownsEnvironment = true
 ownsBeforeLaunch = true
 prepareCommand = "prepare-run-config"
 defaults = { launchMode = "directory", bitness = "auto", buildMode = "safe", configuration = "Debug", clrVersion = "v4.0", openBrowser = "true", startPath = "/" }
+
+[[contributes.runConfigurations]]
+files = [
+    "Web.config",
+    "web.config",
+    "Global.asax",
+    "packages.config",
+    "NuGet.Config",
+    "nuget.config",
+    "Directory.Build.props",
+    "Directory.Build.targets",
+    "global.json",
+    ".gitignore",
+    ".editorconfig",
+    ".gitattributes",
+    "README.md",
+    "readme.md",
+    ".vs/config/applicationhost.config",
+    "App.config",
+]
 
 [[contributes.views]]
 id = "webforms-panel"
@@ -142,7 +163,32 @@ category = "WebForms"
 
 [[contributes.commands]]
 id = "open-solution-workspace"
-title = "WebForms: Open Solution Directory"
+title = "WebForms: Open Solution (.sln)…"
+category = "WebForms"
+
+[[contributes.commands]]
+id = "build-clean"
+title = "WebForms: Clean Current Web Project"
+category = "WebForms"
+
+[[contributes.commands]]
+id = "build-rebuild"
+title = "WebForms: Rebuild Current Web Project"
+category = "WebForms"
+
+[[contributes.commands]]
+id = "build-solution"
+title = "WebForms: Build Solution (.sln)"
+category = "WebForms"
+
+[[contributes.commands]]
+id = "new-webforms-item"
+title = "WebForms: New WebForms Item…"
+category = "WebForms"
+
+[[contributes.commands]]
+id = "open-plugin-permissions"
+title = "WebForms: Open Plugin Permissions"
 category = "WebForms"
 
 [[contributes.commands]]
@@ -185,6 +231,30 @@ command = "switch-code-behind"
 when = "editorLang == webforms || editorLang == csharp"
 
 [[contributes.menus]]
+menu = "projectView.context"
+command = "build-clean"
+submenu = ".NET WebForms"
+when = "(resourceExtname == .csproj || resourceExtname == .sln || resourceFilename == Web.config) && !resourceIsDir"
+
+[[contributes.menus]]
+menu = "projectView.context"
+command = "build-rebuild"
+submenu = ".NET WebForms"
+when = "(resourceExtname == .csproj || resourceExtname == .sln || resourceFilename == Web.config) && !resourceIsDir"
+
+[[contributes.menus]]
+menu = "projectView.context"
+command = "build-solution"
+submenu = ".NET WebForms"
+when = "resourceExtname == .sln && !resourceIsDir"
+
+[[contributes.menus]]
+menu = "projectView.context"
+command = "new-webforms-item"
+submenu = ".NET WebForms"
+when = "resourceSelectionCount == 1"
+
+[[contributes.menus]]
 menu = "tools"
 command = "scan-and-add-configs"
 
@@ -205,6 +275,22 @@ menu = "tools"
 command = "open-solution-workspace"
 
 [[contributes.menus]]
+menu = "tools"
+command = "build-clean"
+
+[[contributes.menus]]
+menu = "tools"
+command = "build-rebuild"
+
+[[contributes.menus]]
+menu = "tools"
+command = "build-solution"
+
+[[contributes.menus]]
+menu = "tools"
+command = "new-webforms-item"
+
+[[contributes.menus]]
 menu = "viewItem.context"
 view = "iis-express-services"
 command = "build-safe"
@@ -214,6 +300,18 @@ when = "viewItemKind == project"
 menu = "viewItem.context"
 view = "iis-express-services"
 command = "build-full"
+when = "viewItemKind == project"
+
+[[contributes.menus]]
+menu = "viewItem.context"
+view = "iis-express-services"
+command = "build-clean"
+when = "viewItemKind == project"
+
+[[contributes.menus]]
+menu = "viewItem.context"
+view = "iis-express-services"
+command = "build-rebuild"
 when = "viewItemKind == project"
 
 [[contributes.menus]]

@@ -7,19 +7,20 @@ using NetFxDbg.Core;
 
 namespace NetFxDbg.Engine;
 
-public sealed record InspectedVariable(string name, string value, string type, int variablesReference, object? Raw = null)
+public sealed record InspectedVariable(string name, string value, string type, int variablesReference, object? Raw = null, CorDebugValue? Target = null)
 {
     public object ToDap() => new { name, value, type, variablesReference };
 }
 
-public sealed class VariableInspector
+public sealed partial class VariableInspector
 {
     private readonly Dictionary<int, Func<IReadOnlyList<InspectedVariable>>> _handles = [];
     private int _nextHandle;
+    private int _inspectionDepth;
     public void Clear() => _handles.Clear();
     public int Scope(CorDebugILFrame frame, SymbolProvider? symbols) => Add(() => FrameVariables(frame, symbols));
     private int Add(Func<IReadOnlyList<InspectedVariable>> getter) { var id = ++_nextHandle; _handles[id] = getter; return id; }
-    public IReadOnlyList<InspectedVariable> Get(int reference) => _handles.TryGetValue(reference, out var getter) ? getter() : throw new ArgumentException("Variable reference expired; pause again.");
+    public IReadOnlyList<InspectedVariable> Get(int reference) => _handles.TryGetValue(reference, out var getter) ? getter() : throw new ArgumentException("Variable reference expired; request scopes or evaluate again.");
     public IReadOnlyList<InspectedVariable> FrameVariables(CorDebugILFrame frame, SymbolProvider? symbols)
     {
         var result = new List<InspectedVariable>();
@@ -45,6 +46,14 @@ public sealed class VariableInspector
     }
     public InspectedVariable Inspect(string name, CorDebugValue value)
     {
+        if (_inspectionDepth >= 32) return new(name, "<inspection depth limit>", "", 0);
+        _inspectionDepth++;
+        try { return InspectValue(name, value); }
+        finally { _inspectionDepth--; }
+    }
+    private InspectedVariable InspectValue(string name, CorDebugValue value)
+    {
+        var target = value;
         for (var depth = 0; depth < 8; depth++)
         {
             if (As<CorDebugReferenceValue>(value) is { } reference)
@@ -59,7 +68,7 @@ public sealed class VariableInspector
         if (As<CorDebugArrayValue>(value) is { } array)
         {
             var handle = Add(() => Enumerable.Range(0, Math.Min(array.Count, 100)).Select(index => ReadSafely($"[{index}]", () => array.GetElementAtPosition(index))).ToArray());
-            return new(name, $"Length = {array.Count}", $"{array.ElementType}[]", handle, array.Count);
+            return new(name, $"Length = {array.Count}", $"{array.ElementType}[]", handle, array.Count, target);
         }
         if (value.Type is CorElementType.Boolean or CorElementType.Char or CorElementType.I1 or CorElementType.U1 or CorElementType.I2 or CorElementType.U2 or CorElementType.I4 or CorElementType.U4 or CorElementType.I8 or CorElementType.U8 or CorElementType.R4 or CorElementType.R8 or CorElementType.I or CorElementType.U)
         {
@@ -89,7 +98,14 @@ public sealed class VariableInspector
         {
             var metadata = obj.Class.Module.GetMetaDataInterface<MetaDataImport>();
             var typeName = metadata.GetTypeDefProps(obj.Class.Token).szTypeDef;
-            return new(name, $"{{{typeName}}}", typeName, Add(() => Fields(obj)), obj);
+            if (typeName is "System.Int32" or "System.Int64" or "System.UInt32" or "System.UInt64" or "System.Int16" or "System.UInt16" or "System.Byte" or "System.SByte" or "System.Boolean" or "System.Char" or "System.Single" or "System.Double")
+                return Inspect(name, Field(obj, "m_value"));
+            try
+            {
+                if (Visualize(name, obj, typeName, target) is { } friendly) return friendly;
+            }
+            catch (Exception error) when (error is COMException or InvalidOperationException or ArgumentException or InvalidCastException) { }
+            return new(name, $"{{{typeName}}}", typeName, Add(() => Fields(obj)), obj, target);
         }
         return new(name, $"<{value.Type}>", value.Type.ToString(), 0);
     }

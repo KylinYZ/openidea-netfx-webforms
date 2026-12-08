@@ -3,4 +3,8 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
   </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)' == 'Release' and ('$(MSBuildProjectName)' == 'NetFxDbg.Core' or '$(MSBuildProjectName)' == 'NetFxDbg.Engine' or '$(MSBuildProjectName)' == 'NetFxDbg.Cli')">
+    <PathMap>$(MSBuildThisFileDirectory)=/_/netfxdbg/</PathMap>
+    <EnableSourceLink>false</EnableSourceLink>
+  </PropertyGroup>
 </Project>

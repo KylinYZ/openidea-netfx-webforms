@@ -150,9 +150,23 @@ pub fn prepare_run_config(
     ctx: &Invocation,
     arg: Option<&str>,
 ) -> Result<Option<String>, Error> {
-    let task = host::begin_task("Preparing IIS Express launch…", true);
     let snapshot: RunConfigSnapshot = serde_json::from_str(arg.unwrap_or("{}"))
         .map_err(|error| Error::Failed(format!("Invalid run configuration: {error}")))?;
+    let mut supplied: Params = snapshot
+        .params
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|(key, value)| Some((key, value_text(&value)?)))
+        .collect();
+    if supplied.get("launchMode").is_some_and(|mode| mode == "attach") {
+        let pid = supplied.get("attachPid").and_then(|pid| pid.parse::<u32>().ok())
+            .filter(|pid| *pid > 0)
+            .ok_or_else(|| Error::Failed("Enter a valid process ID to attach.".into()))?;
+        supplied.insert("buildMode".into(), "none".into());
+        return Ok(Some(json!({"command": "netfxdbg", "args": attach_args(pid.into()),
+            "debugAdapter": "netfxdbg", "params": supplied}).to_string()));
+    }
+    let task = host::begin_task("Preparing IIS Express launch…", true);
     let project = ctx
         .project()
         .or_else(|| snapshot.project_root.as_deref().and_then(host::project_of));
@@ -161,12 +175,6 @@ pub fn prepare_run_config(
         .map(|project| plugin.scan_with_task(project, false, Some(&task)))
         .transpose()?
         .unwrap_or_default();
-    let mut supplied: Params = snapshot
-        .params
-        .unwrap_or_default()
-        .into_iter()
-        .filter_map(|(key, value)| Some((key, value_text(&value)?)))
-        .collect();
     let selected_path = supplied
         .get("projectPath")
         .filter(|value| !value.is_empty())
@@ -247,6 +255,7 @@ pub fn prepare_run_config(
     }
     if params["buildMode"] != "none" {
         build(
+            plugin,
             project.as_ref(),
             &params["projectPath"],
             &params["buildMode"],
@@ -274,6 +283,10 @@ pub fn prepare_run_config(
         );
     }
     Ok(Some(json!({"command": "netfxdbg", "args": args, "cwd": cwd, "debugAdapter": "netfxdbg", "params": params}).to_string()))
+}
+
+pub(crate) fn attach_args(pid: u64) -> Vec<String> {
+    vec!["attach".into(), "--pid".into(), pid.to_string()]
 }
 
 pub fn build_args(path: &str, mode: &str, config: &str, msbuild: &str) -> Vec<String> {
@@ -344,6 +357,7 @@ where
 }
 
 pub fn build(
+    plugin: &mut WebFormsPlugin,
     project: Option<&Project>,
     path: &str,
     mode: &str,
@@ -352,17 +366,17 @@ pub fn build(
     web: Option<&WebFormsProject>,
     task: Option<&Task>,
 ) -> Result<(), Error> {
-    if path.is_empty() {
+    if ![".csproj", ".sln"].iter().any(|ext| path.to_ascii_lowercase().ends_with(ext)) {
         return Err(Error::Failed(
-            "Enter the Web Forms project (.csproj) path before building.".into(),
+            "Enter a Web Forms project (.csproj) or solution (.sln) path before building.".into(),
         ));
     }
-    if !matches!(mode, "safe" | "full") || !matches!(config, "Debug" | "Release") {
+    if !matches!(mode, "safe" | "full" | "clean" | "rebuild") || !matches!(config, "Debug" | "Release") {
         return Err(Error::Failed(
-            "Choose Safe or Full Build and Debug or Release configuration.".into(),
+            "Choose Safe, Full, Clean, or Rebuild and Debug or Release configuration.".into(),
         ));
     }
-    if mode == "full"
+    if matches!(mode, "full" | "rebuild")
         && host::setting_bool("warnOnBeforeBuildTransform").unwrap_or(true)
         && let Some(warning) = web.and_then(|web| web.before_build_warning.as_deref())
     {
@@ -391,8 +405,25 @@ pub fn build(
         }
     };
     let _ = child.close_stdin();
-    let status =
-        match stream_build_process(active_task, &label, |ms| child.wait(ms), || child.kill()) {
+    let (mut stdout, mut stderr) = (String::new(), String::new());
+    let result = stream_build_process(active_task, &label, |ms| {
+        #[cfg(test)]
+        let chunk = match plugin.build_wait {
+            Some(wait) => wait(&command, project, ms),
+            None => child.wait(ms),
+        }?;
+        #[cfg(not(test))]
+        let chunk = child.wait(ms)?;
+        append_build_capture(&mut stdout, &chunk.stdout);
+        append_build_capture(&mut stderr, &chunk.stderr);
+        Ok(chunk)
+    }, || child.kill());
+    if result.is_ok() && let Some(root) = project.and_then(|project| project.root().ok()) {
+        stdout.push('\n');
+        stdout.push_str(&stderr);
+        crate::diagnostics::publish_build_diagnostics(plugin, &root, directory(path), &stdout);
+    }
+    let status = match result {
             Err(error) if !matches!(error, Error::Cancelled) => {
                 let _ = host::output_append(CHANNEL, &format!("{error}\n"));
                 let _ = host::output_reveal(CHANNEL);
@@ -401,6 +432,15 @@ pub fn build(
             result => result?,
         };
     finish_build(status, host::output_reveal)
+}
+
+fn append_build_capture(output: &mut String, chunk: &str) {
+    const LIMIT: usize = 1024 * 1024;
+    let mut end = chunk.len().min(LIMIT.saturating_sub(output.len()));
+    while !chunk.is_char_boundary(end) {
+        end -= 1;
+    }
+    output.push_str(&chunk[..end]);
 }
 
 pub(crate) fn finish_build(
@@ -475,15 +515,17 @@ pub fn scan_and_upsert(
 }
 
 pub fn build_project(
+    plugin: &mut WebFormsPlugin,
     project: &Project,
     scan: &WorkspaceScan,
     path: &str,
     mode: &str,
 ) -> Result<(), Error> {
-    build_project_with_task(project, scan, path, mode, None)
+    build_project_with_task(plugin, project, scan, path, mode, None)
 }
 
 pub(crate) fn build_project_with_task(
+    plugin: &mut WebFormsPlugin,
     project: &Project,
     scan: &WorkspaceScan,
     path: &str,
@@ -497,6 +539,7 @@ pub(crate) fn build_project_with_task(
         .find(|web| normalize_windows_path(&web.project_path) == normalize_windows_path(&path));
     let params = Defaults::read().params(web);
     build(
+        plugin,
         Some(project),
         &path,
         mode,

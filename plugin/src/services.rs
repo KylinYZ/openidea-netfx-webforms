@@ -6,7 +6,7 @@ use openidea_plugin::host::{self, Command, Project};
 use openidea_plugin::views::{Body, Button, TreeItem, View, ViewEvent, Viewport, Views};
 use openidea_plugin::{
     ConsoleLinkRule, ConsoleRule, ContentTab, Error, Invocation, NotificationLevel, PickItem,
-    StatusItem,
+    RunConfigDraft, StatusItem,
 };
 use serde_json::{Value, json};
 use std::fmt::Write;
@@ -347,11 +347,16 @@ pub fn attach(project: Option<&Project>, pid: Option<u64>) -> Result<(), Error> 
             let items: Vec<_> = rows
                 .iter()
                 .map(|(pid, row)| {
+                    let mut details: Vec<_> = ["bitness", "site", "appPool"].into_iter()
+                        .filter_map(|key| row[key].as_str().filter(|value| !value.is_empty())).collect();
+                    if row["isElevatedRequired"].as_bool() == Some(true) {
+                        details.push("[Admin required]");
+                    }
                     PickItem::new(
                         &pid.to_string(),
                         &format!("{} ({pid})", row["name"].as_str().unwrap_or("Process")),
                     )
-                    .description(row["site"].as_str().unwrap_or_default())
+                    .description(&details.join(" · "))
                 })
                 .collect();
             host::pick("Attach to IIS Express / w3wp.exe", &items)?
@@ -365,25 +370,45 @@ pub fn attach(project: Option<&Project>, pid: Option<u64>) -> Result<(), Error> 
     let metadata = rows
         .iter()
         .find(|(candidate, _)| *candidate == pid)
-        .map(|(_, row)| *row);
-    let field = |key: &str| {
-        metadata
-            .and_then(|row| row[key].as_str())
-            .filter(|value| !value.is_empty())
-    };
+        .map(|(_, row)| *row)
+        .ok_or_else(|| Error::NotFound(format!("PID {pid} is no longer listed. Refresh the process list.")))?;
+    let field = |key: &str| metadata[key].as_str().filter(|value| !value.is_empty());
     let name = field("name").unwrap_or("Unknown process");
     let bitness = field("bitness").unwrap_or("Unknown");
-    let site = field("site").unwrap_or("Unknown");
-    let instructions = format!("Open Run › Attach to Process… and select PID {pid} with netfxdbg.");
-    let mut guidance = format!("Attach to {name} (PID {pid})\nBitness: {bitness}\nSite: {site}\n");
-    if let Some(command_line) = field("commandLine") {
-        writeln!(guidance, "Command line: {command_line}").unwrap();
+    if metadata["isElevatedRequired"].as_bool() == Some(true) {
+        let app_pool = field("appPool").unwrap_or("Unknown");
+        let instructions = format!("Restart OpenIDEA as Administrator, then retry attaching to w3wp.exe (PID {pid}, AppPool {app_pool}).");
+        let mut guidance = format!("{instructions}\nProcess: {name}\nBitness: {bitness}\nSite: {}\n", field("site").unwrap_or("Unknown"));
+        if let Some(command_line) = field("commandLine") {
+            writeln!(guidance, "Command line: {command_line}").unwrap();
+        }
+        let _ = host::output_append("WebForms", &guidance);
+        host::notify(NotificationLevel::Warning, "Administrator Required", &instructions);
+        return Ok(());
     }
-    writeln!(guidance, "OpenIDEA API 1.21: {instructions}").unwrap();
-    guidance.push_str("To attach to w3wp.exe, run OpenIDEA as Administrator.\n");
-    host::output_append("WebForms", &guidance)?;
-    host::output_reveal("WebForms").ok();
-    host::notify(NotificationLevel::Info, "Attach to Process", &instructions);
+    let args = run_config::attach_args(pid);
+    match host::start_run("netfx-attach", &args[1..], true) {
+        Ok(_) => host::notify(NotificationLevel::Info, "Attach to Process",
+            &format!("Attaching netfxdbg debugger to {name} (PID {pid}, {bitness})…")),
+        Err(Error::NotFound(_)) => {
+            let root = project.map(Project::root).transpose()?.unwrap_or_default();
+            let key = format!("attach-config:{}:{pid}", normalize_windows_path(&root));
+            let draft = RunConfigDraft {
+                id: host::storage::get(&key)?,
+                type_id: "iis-express".into(),
+                name: format!("Attach PID {pid} ({name})"),
+                command: Some("netfxdbg".into()),
+                args,
+                params: vec![("launchMode".into(), "attach".into()), ("attachPid".into(), pid.to_string()), ("buildMode".into(), "none".into())],
+                ..Default::default()
+            };
+            let id = host::upsert_run_configuration(&draft)?;
+            host::storage::set(&key, &id)?;
+            host::open_edit_configurations(Some(&id))?;
+            host::notify(NotificationLevel::Info, "Attach to Process", &format!("Click Debug in the saved configuration to attach to {name} (PID {pid})."));
+        }
+        Err(error) => return Err(error),
+    }
     Ok(())
 }
 
@@ -706,6 +731,7 @@ fn panel(
                         Ok(())
                     }
                     "build" => run_config::build_project_with_task(
+                        plugin,
                         project,
                         &scan,
                         &web.project_path,
@@ -715,6 +741,8 @@ fn panel(
                     _ => host::open_editor(&web.project_path, None),
                 }
             }
+            "build-solution" => plugin.build_solution(
+                project.ok_or_else(|| Error::NotFound("Open a WebForms workspace first.".into()))?, None),
             "attach-pid" => attach(
                 project,
                 Some(

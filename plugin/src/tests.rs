@@ -4,7 +4,7 @@ use openidea_plugin::mock::MockHost;
 use openidea_plugin::project_view::{NodeKind, ProjectionKind};
 use openidea_plugin::syntax::{FoldKind, Highlight};
 use openidea_plugin::views::{Body, ViewEvent, Views};
-use openidea_plugin::{NotificationLevel, ProcessOutput};
+use openidea_plugin::{Error, NotificationLevel, ProcessOutput};
 use serde_json::json;
 
 const ROOT: &str = "/Work";
@@ -488,7 +488,7 @@ fn streaming_build_kills_child_when_wait_fails() {
 fn standalone_build_opens_and_ends_its_own_task() {
     let mock = workspace();
     let project = mock.invocation().project().unwrap();
-    run_config::build(Some(&project), PROJECT, "safe", "Debug", "", None, None).unwrap();
+    run_config::build(&mut WebFormsPlugin::default(), Some(&project), PROJECT, "safe", "Debug", "", None, None).unwrap();
     assert!(mock.output()["WebForms"].contains("started: netfxdbg\n"));
     let tasks = mock.tasks();
     assert_eq!(tasks.len(), 1);
@@ -888,17 +888,27 @@ fn health_check_refreshes_environment_and_prepares_workspace_markdown() {
 }
 
 #[test]
-fn attach_command_and_panel_show_guidance_for_discovered_processes() {
+fn attach_command_starts_debug_and_panel_warns_for_elevated_process() {
     let mock = workspace();
     mock.on_process("netfxdbg", |args, _| {
         assert_eq!(args, ["ps", "--json"]);
         Ok(netfx_success(r#"[
             {"pid":1234,"name":"iisexpress.exe","bitness":"x86","site":"Portal","commandLine":"iisexpress.exe /site:Portal"},
-            {"pid":5678,"name":"w3wp.exe","bitness":"x64","site":"Intranet"}
+            {"pid":5678,"name":"w3wp.exe","bitness":"x64","site":"Intranet","appPool":"WebPool","isElevatedRequired":true,"commandLine":"w3wp.exe -ap WebPool"}
         ]"#))
     });
     let ctx = mock.invocation();
     let mut plugin = WebFormsPlugin::default();
+    let configs = plugin.execution_configurations(ROOT);
+    assert_eq!(configs.len(), 1);
+    assert_eq!(configs[0].launch.config, PluginRunConfiguration {
+        id: "netfx-attach".into(), name: "Attach to .NET Framework Process".into(),
+        program: "netfxdbg".into(), args: vec!["attach".into()], ..Default::default()
+    });
+    assert!(configs[0].launch.env.is_empty());
+    assert_eq!(configs[0].launch.debugger, Some(Debugger::Launch { language: "webforms".into() }));
+    assert_eq!(configs[0].output_mode, OutputMode::Pipes);
+    mock.set_execution_configurations(configs);
     mock.answer_next_prompt(Some(&["1234"]));
     plugin.run_command("attach-process", &ctx, None).unwrap();
     plugin
@@ -911,18 +921,22 @@ fn attach_command_and_panel_show_guidance_for_discovered_processes() {
 
     let notices = mock.notifications();
     assert_eq!(notices.len(), 2);
-    for (notice, pid) in notices.iter().zip([1234, 5678]) {
-        assert_eq!(notice.level, NotificationLevel::Info);
-        assert!(notice.body.contains(&format!(
-            "Run › Attach to Process… and select PID {pid} with netfxdbg"
-        )));
-    }
+    assert_eq!(notices[0].level, NotificationLevel::Info);
+    assert_eq!(notices[0].body, "Attaching netfxdbg debugger to iisexpress.exe (PID 1234, x86)…");
+    assert_eq!(notices[1].level, NotificationLevel::Warning);
+    assert!(notices[1].body.contains("Restart OpenIDEA as Administrator"));
+    assert!(notices[1].body.contains("PID 5678, AppPool WebPool"));
+    let runs = mock.configuration_runs();
+    assert_eq!(runs.len(), 1);
+    assert_eq!(runs[0].1, "netfx-attach");
+    assert_eq!(runs[0].2, ["--pid", "1234"]);
+    assert!(runs[0].3);
+    assert!(mock.saved_run_configs().is_empty());
     let output = mock.output();
     for text in [
-        "iisexpress.exe (PID 1234)\nBitness: x86\nSite: Portal",
-        "Command line: iisexpress.exe /site:Portal",
-        "w3wp.exe (PID 5678)\nBitness: x64\nSite: Intranet",
-        "To attach to w3wp.exe, run OpenIDEA as Administrator.",
+        "w3wp.exe (PID 5678, AppPool WebPool)",
+        "Bitness: x64\nSite: Intranet",
+        "Command line: w3wp.exe -ap WebPool",
     ] {
         assert!(output["WebForms"].contains(text));
     }
@@ -932,6 +946,525 @@ fn attach_command_and_panel_show_guidance_for_discovered_processes() {
         serde_json::from_str::<Value>(&messages[0].1).unwrap(),
         json!({"type":"panel-result","action":"attach-pid","ok":true,"pid":5678})
     );
+}
+
+#[test]
+fn attach_fallback_upserts_saved_config_and_prepares_without_build() {
+    let mock = workspace();
+    mock.on_process("netfxdbg", |args, _| {
+        assert_eq!(args, ["ps", "--json"]);
+        Ok(netfx_success(r#"[{"pid":1234,"name":"iisexpress.exe","bitness":"x86"}]"#))
+    });
+    let mut plugin = WebFormsPlugin::default();
+    for _ in 0..2 {
+        plugin.run_command("attach-process", &mock.invocation(), Some("1234")).unwrap();
+    }
+    assert!(mock.configuration_runs().is_empty());
+    let configs = mock.saved_run_configs();
+    assert_eq!(configs.len(), 1);
+    let (id, draft) = configs.first_key_value().unwrap();
+    assert_eq!(draft.type_id, "iis-express");
+    assert_eq!(draft.name, "Attach PID 1234 (iisexpress.exe)");
+    assert_eq!(draft.command.as_deref(), Some("netfxdbg"));
+    assert_eq!(draft.args, ["attach", "--pid", "1234"]);
+    let params: BTreeMap<_, _> = draft.params.iter().cloned().collect();
+    assert_eq!(json!(params), json!({"launchMode":"attach","attachPid":"1234","buildMode":"none"}));
+    assert_eq!(mock.opened_edit_configurations(), [Some(id.clone()), Some(id.clone())]);
+    assert!(mock.notifications().last().unwrap().body.contains("Click Debug"));
+    let prepared = prepare(&mut plugin, &mock, json!({"mode":"debug","params":{
+        "launchMode":"attach","attachPid":1234,"buildMode":"full"}})).unwrap();
+    assert_eq!(prepared, json!({"command":"netfxdbg","args":["attach","--pid","1234"],"debugAdapter":"netfxdbg",
+        "params":{"launchMode":"attach","attachPid":"1234","buildMode":"none"}}));
+    assert!(prepare(&mut plugin, &mock, json!({"params":{"launchMode":"attach","attachPid":0}})).is_err());
+    assert_eq!(mock.process_runs().len(), 2);
+}
+
+const SOLUTION: &str = "/Work/Portal/Portal.sln";
+
+#[test]
+fn open_solution_uses_explicit_selection_workspace_picker_or_native_browser() {
+    let mock = workspace();
+    mock.add_file(SOLUTION, "");
+    let mut plugin = WebFormsPlugin::default();
+    let ctx = mock.invocation();
+    plugin.run_command("open-solution-workspace", &ctx, Some(r"C:\Examples\Archive.SLN")).unwrap();
+    mock.select_paths(&[PROJECT, SOLUTION]);
+    plugin.run_command("open-solution-workspace", &ctx, Some("ignore.txt")).unwrap();
+    mock.select_paths(&[]);
+    mock.answer_next_prompt(Some(&[SOLUTION]));
+    plugin.run_command("open-solution-workspace", &ctx, None).unwrap();
+    mock.answer_next_prompt(Some(&["__browse__"]));
+    mock.answer_next_prompt(Some(&[r"D:\Sample\Demo.sln"]));
+    plugin.run_command("open-solution-workspace", &ctx, None).unwrap();
+    mock.answer_next_prompt(None);
+    assert!(matches!(plugin.run_command("open-solution-workspace", &ctx, None), Err(Error::Cancelled)));
+    mock.answer_next_prompt(Some(&["__browse__"]));
+    mock.answer_next_prompt(None);
+    assert!(matches!(plugin.run_command("open-solution-workspace", &ctx, None), Err(Error::Cancelled)));
+    assert_eq!(mock.opened_projects(), [(r"C:\Examples".into(), true), (WEB.into(), true), (WEB.into(), true), (r"D:\Sample".into(), true)]);
+}
+
+#[test]
+fn open_solution_browses_without_workspace_solutions_and_validates_extension() {
+    let mock = workspace();
+    let mut plugin = WebFormsPlugin::default();
+    let ctx = mock.invocation();
+    mock.answer_next_prompt(Some(&["/Sample/Demo.sln"]));
+    plugin.run_command("open-solution-workspace", &ctx, None).unwrap();
+    mock.set_project_root(None);
+    mock.answer_next_prompt(Some(&["/Other/Demo.SLN"]));
+    plugin.run_command("open-solution-workspace", &ctx, None).unwrap();
+    mock.answer_next_prompt(Some(&["/Other/Demo.csproj"]));
+    assert!(matches!(plugin.run_command("open-solution-workspace", &ctx, None), Err(Error::Failed(_))));
+    assert_eq!(mock.opened_projects(), [("/Sample".into(), true), ("/Other".into(), true)]);
+}
+
+#[test]
+fn msbuild_diagnostic_parser_handles_paths_ranges_and_duplicate_messages() {
+    use openidea_plugin::{Position, Range, Severity};
+    let error = r"  C:\src\Default.aspx.cs(12,5): error CS1002: ; expected [C:\src\App.csproj]";
+    let warning = r"1>Pages\Widget.ascx.cs(7,2,8,11): warning CS0168: Unused: value [App.csproj]";
+    let line_only = r"Pages\Widget.ascx.cs(10): error CS1234: Failure [keep this text]";
+    let parsed = diagnostics::parse_msbuild_line(error, r"C:\src").unwrap();
+    assert_eq!(parsed.file, r"C:\src\Default.aspx.cs");
+    assert_eq!(parsed.diagnostic.range, Range::new(Position::new(11, 4), Position::new(11, 4)));
+    assert_eq!(parsed.diagnostic.severity, Severity::Error);
+    assert_eq!(parsed.diagnostic.code.as_deref(), Some("CS1002"));
+    assert_eq!(parsed.diagnostic.source.as_deref(), Some("MSBuild"));
+    assert_eq!(parsed.diagnostic.message, "; expected");
+    let parsed = diagnostics::parse_msbuild_line(warning, r"C:\src").unwrap();
+    assert_eq!(parsed.file, r"C:\src\Pages\Widget.ascx.cs");
+    assert_eq!(parsed.diagnostic.range, Range::new(Position::new(6, 1), Position::new(7, 10)));
+    assert_eq!(parsed.diagnostic.severity, Severity::Warning);
+    assert_eq!(parsed.diagnostic.message, "Unused: value");
+    let parsed = diagnostics::parse_msbuild_line(line_only, r"C:\src").unwrap();
+    assert_eq!(parsed.diagnostic.range, Range::new(Position::new(9, 0), Position::new(9, 0)));
+    assert_eq!(parsed.diagnostic.message, "Failure [keep this text]");
+    assert!(diagnostics::parse_msbuild_line("Build succeeded.", "").is_none());
+    assert!(diagnostics::parse_msbuild_line("file.cs(1,2,3): error CS1: invalid", "").is_none());
+    let output = format!("{error}\n{}\n{warning}\n{line_only}", error.replace(r"C:\src\Default.aspx.cs", "c:/SRC/DEFAULT.aspx.cs"));
+    let grouped = diagnostics::parse_msbuild_output(&output, r"C:\src");
+    assert_eq!(grouped.len(), 2);
+    assert_eq!(grouped[r"C:\src\Default.aspx.cs"].len(), 1);
+    assert_eq!(grouped[r"C:\src\Pages\Widget.ascx.cs"].len(), 2);
+}
+
+#[test]
+fn build_commands_publish_failed_build_diagnostics_and_clear_on_clean() {
+    let mock = workspace();
+    mock.add_file(SOLUTION, "");
+    mock.on_process("netfxdbg", |args, _| {
+        match args[4].as_str() {
+            "rebuild" => Ok(ProcessOutput {
+                status: Some(1),
+                stdout: "First.cs(3,2): warning CS1: First\n/WorkOutside/Skip.cs(1): warning CS2: Outside\n".into(),
+                stderr: "Second.cs(4): error CS3: Second [Portal.csproj]\n../../Skip.cs(1): error CS4: Outside\n".into(),
+            }),
+            "clean" | "full" => Ok(netfx_success("")),
+            mode => panic!("Unexpected build mode {mode}"),
+        }
+    });
+    let ctx = mock.invocation();
+    let mut plugin = WebFormsPlugin {
+        build_wait: Some(|command, project, timeout| {
+            assert_eq!(timeout, 250);
+            let output = host::run_command(command, project, None)?;
+            Ok(host::Chunk {
+                stdout: output.stdout,
+                stderr: output.stderr,
+                status: output.status,
+            })
+        }),
+        ..WebFormsPlugin::default()
+    };
+    assert!(plugin.run_command("build-rebuild", &ctx, Some(PROJECT)).is_err());
+    let items = mock.diagnostics();
+    assert_eq!(items.keys().map(String::as_str).collect::<Vec<_>>(), ["/Work/Portal/First.cs", "/Work/Portal/Second.cs"]);
+    assert_eq!(items["/Work/Portal/Second.cs"][0].message, "Second");
+    assert_eq!(plugin.published_diagnostics["/work"].len(), 2);
+    plugin.run_command("build-clean", &ctx, Some(PROJECT)).unwrap();
+    assert!(mock.diagnostics().is_empty());
+    assert!(plugin.published_diagnostics["/work"].is_empty());
+    mock.select_paths(&[SOLUTION]);
+    plugin.run_command("build-solution", &ctx, None).unwrap();
+    mock.select_paths(&[]);
+    mock.answer_next_prompt(Some(&[SOLUTION]));
+    assert!(plugin.run(ROOT, "webforms", "webforms build-solution"));
+    assert!(plugin.run(ROOT, "webforms", "webforms clean"));
+    assert!(plugin.run(ROOT, "webforms", "webforms rebuild"));
+    let expected = [(PROJECT, "rebuild"), (PROJECT, "clean"), (SOLUTION, "full"), (SOLUTION, "full"), (PROJECT, "clean"), (PROJECT, "rebuild")];
+    let runs = mock.process_runs();
+    assert_eq!(runs.len(), expected.len());
+    for (run, (path, mode)) in runs.iter().zip(expected) {
+        assert_eq!(run.program, "netfxdbg");
+        assert_eq!(run.args, ["build", "--project", path, "--mode", mode, "--config", "Debug"]);
+    }
+}
+
+#[test]
+fn scaffold_validates_names_and_derives_namespace() {
+    use scaffold::{ItemKind::*, derive_namespace, validate_item_name};
+    assert_eq!(validate_item_name("  OrderList.ASPX  ", WebForm).unwrap(), "OrderList");
+    assert_eq!(validate_item_name("_Order2", UserControl).unwrap(), "_Order2");
+    assert_eq!(validate_item_name("查询.ASHX", GenericHandler).unwrap(), "查询");
+    for name in ["", "  ", ".aspx", "class", "while.aspx", "../Order", r"..\Order", "X:Order", "A B", "A\0B", "8Items", "Item-name", "Other.ascx"] {
+        assert!(validate_item_name(name, WebForm).is_err(), "Accepted {name:?}");
+    }
+    assert!(validate_item_name(&"X".repeat(129), WebForm).is_err());
+    assert_eq!(derive_namespace("Portal.Web", r"C:\Work\Portal", "c:/work/portal/2 Orders/class/A&B"), "Portal.Web._2_Orders._class.A_B");
+    assert_eq!(derive_namespace("Portal.Web", WEB, WEB), "Portal.Web");
+    assert_eq!(derive_namespace("Portal.Web", WEB, "/Work/Portal2/Pages"), "Portal.Web");
+}
+
+#[test]
+fn scaffold_generates_matching_markup_and_csharp_types() {
+    use scaffold::{ItemKind::*, generate_item_files};
+    for (kind, ext, directive, base) in [(WebForm, "aspx", "Page", "System.Web.UI.Page"),
+        (UserControl, "ascx", "Control", "System.Web.UI.UserControl"), (GenericHandler, "ashx", "WebHandler", "IHttpHandler")] {
+        let files = generate_item_files(kind, "Sample", "Portal.Tools");
+        assert_eq!(files[0].name, format!("Sample.{ext}"));
+        assert!(files[0].content.starts_with(&format!("<%@ {directive} ")));
+        assert!(files[0].content.contains("Portal.Tools.Sample"));
+        assert!(files[0].content.contains(&format!("CodeBehind=\"Sample.{ext}.cs\"")));
+        assert_eq!(files[1].name, format!("Sample.{ext}.cs"));
+        assert!(files[1].content.contains(&format!("class Sample : {base}")));
+        if kind == GenericHandler {
+            assert_eq!(files.len(), 2);
+            assert!(files[1].content.contains("void ProcessRequest(HttpContext context)"));
+        } else {
+            assert_eq!(files.len(), 3);
+            assert_eq!(files[2].name, format!("Sample.{ext}.designer.cs"));
+            assert!(files[2].content.contains("partial class Sample"));
+        }
+    }
+}
+
+#[test]
+fn scaffold_registration_preserves_crlf_indentation_and_avoids_duplicates() {
+    use scaffold::{ItemKind::*, register_items_in_csproj};
+    let xml = concat!("\u{feff}<Project>\r\n\t<ItemGroup>\r\n\t\t<Content Include='pages/orderlist.ASPX' />\r\n\t</ItemGroup>\r\n",
+        "\t<ItemGroup>\r\n\t\t<Compile Include=\"Other.cs\">\r\n\t\t\t<DependentUpon>Other.aspx</DependentUpon>\r\n\t\t</Compile>\r\n\t</ItemGroup>\r\n</Project>\r\n");
+    let updated = register_items_in_csproj(xml, "Pages", WebForm, "OrderList").unwrap();
+    assert!(updated.starts_with('\u{feff}'));
+    assert!(!updated.replace("\r\n", "").contains('\n'));
+    assert_eq!(updated.matches("<ItemGroup>").count(), 2);
+    assert_eq!(updated.matches("<Content ").count(), 1);
+    assert!(updated.contains("\r\n\t\t<Compile Include=\"Pages\\OrderList.aspx.cs\">\r\n\t\t\t<DependentUpon>OrderList.aspx</DependentUpon>\r\n\t\t\t<SubType>ASPXCodeBehind</SubType>"));
+    assert!(updated.contains("<Compile Include=\"Pages\\OrderList.aspx.designer.cs\">"));
+    assert_eq!(register_items_in_csproj(&updated, "pages", WebForm, "orderlist").unwrap(), updated);
+    let created = register_items_in_csproj("<Project />\n", "", GenericHandler, "Handler");
+    assert!(created.is_err());
+    let created = register_items_in_csproj("<Project>\n</Project>\n", "A&B", GenericHandler, "Handler").unwrap();
+    assert!(created.contains("\n  <ItemGroup>\n    <Content Include=\"A&amp;B\\Handler.ashx\" />\n"));
+    assert!(created.contains("<DependentUpon>Handler.ashx</DependentUpon>"));
+    assert!(!created.contains("ASPXCodeBehind"));
+    assert_eq!(register_items_in_csproj(&created, "A&B", GenericHandler, "Handler").unwrap(), created);
+}
+
+#[test]
+fn new_webforms_item_writes_project_and_refuses_existing_code_behind() {
+    let mock = MockHost::install().with_capabilities(&["project.read", "project.write", "editor.read", "storage"]);
+    mock.set_project_root(Some(ROOT));
+    mock.add_file(PROJECT, &CSPROJ.replace("<PropertyGroup>", "<PropertyGroup><RootNamespace>Portal.Web</RootNamespace>"));
+    mock.add_file("/Work/Portal/Web.config", "<configuration/>");
+    mock.add_dir("/Work/Portal/Pages");
+    mock.add_file("/Work/Portal/Pages/Existing.aspx.cs", "existing source");
+    mock.select_paths(&["/Work/Portal/Pages/Existing.aspx.cs"]);
+    let ctx = mock.invocation();
+    let mut plugin = WebFormsPlugin::default();
+    mock.answer_next_prompt(Some(&["aspx"]));
+    mock.answer_next_prompt(Some(&["OrderList.aspx"]));
+    plugin.run_command("new-webforms-item", &ctx, None).unwrap();
+    let project = ctx.project().unwrap();
+    let updated = project.read_file(PROJECT).unwrap();
+    assert!(updated.contains("<Content Include=\"Pages\\OrderList.aspx\" />"));
+    let markup = "/Work/Portal/Pages/OrderList.aspx";
+    assert!(project.read_file(markup).unwrap().contains("Portal.Web.Pages.OrderList"));
+    assert!(project.read_file(&format!("{markup}.cs")).unwrap().contains("partial class OrderList"));
+    assert!(project.read_file(&format!("{markup}.designer.cs")).unwrap().contains("HtmlForm form1"));
+    assert_eq!(mock.project_view_refreshes(), [("webforms-nested".into(), None)]);
+    let editors = host::open_editors().unwrap();
+    assert_eq!(editors.len(), 1);
+    assert_eq!(editors[0].path, markup);
+    assert!(editors[0].active);
+    assert_eq!(mock.notifications().last().unwrap().level, NotificationLevel::Info);
+    mock.answer_next_prompt(Some(&["aspx"]));
+    mock.answer_next_prompt(Some(&["Existing"]));
+    assert!(matches!(plugin.run_command("new-webforms-item", &ctx, Some("Portal/Pages")), Err(Error::Invalid(_))));
+    assert!(!project.exists("/Work/Portal/Pages/Existing.aspx").unwrap());
+    assert_eq!(project.read_file("/Work/Portal/Pages/Existing.aspx.cs").unwrap(), "existing source");
+    assert_eq!(project.read_file(PROJECT).unwrap(), updated);
+}
+
+#[test]
+fn new_webforms_item_permission_denial_offers_permission_settings() {
+    let mock = workspace();
+    let ctx = mock.invocation();
+    let mut plugin = WebFormsPlugin::default();
+    mock.answer_next_prompt(Some(&["ascx"]));
+    mock.answer_next_prompt(Some(&["Widget"]));
+    assert!(matches!(plugin.run_command("new-webforms-item", &ctx, None), Err(Error::Denied(cap)) if cap == "project.write"));
+    let project = ctx.project().unwrap();
+    assert!(!project.exists("/Work/Portal/Widget.ascx").unwrap());
+    assert_eq!(project.read_file(PROJECT).unwrap(), CSPROJ);
+    let notices = mock.notifications_with_actions();
+    assert_eq!(notices.len(), 1);
+    assert_eq!(notices[0].notification.level, NotificationLevel::Warning);
+    assert_eq!(notices[0].notification.title, "Write Permission Required");
+    assert_eq!(notices[0].actions[0].label, "Open Permissions…");
+    assert_eq!(notices[0].actions[0].command, "open-plugin-permissions");
+    plugin.run_command(&notices[0].actions[0].command, &ctx, None).unwrap();
+    assert_eq!(mock.opened_permissions(), 1);
+}
+
+#[test]
+fn scaffold_retries_every_write_failure_after_plugin_reload_without_overwriting_completed_files() {
+    use scaffold::{ItemKind, generate_item_files, register_items_in_csproj};
+    for (kind, choice) in [(ItemKind::WebForm, "aspx"), (ItemKind::UserControl, "ascx"), (ItemKind::GenericHandler, "ashx")] {
+        let files = generate_item_files(kind, "Sample", "Portal");
+        for failed_write in 0..=files.len() {
+            for fail_after_write in [false, true] {
+                let mock = MockHost::install().with_capabilities(&["project.read", "project.write", "editor.read", "storage"]);
+                mock.set_project_root(Some(ROOT));
+                mock.add_dir(WEB);
+                mock.add_file(PROJECT, CSPROJ);
+                mock.add_file("/Work/Portal/Web.config", "<configuration/>");
+                let ctx = mock.invocation();
+                let project = ctx.project().unwrap();
+                let mut attempts = 0;
+                let mut plugin = WebFormsPlugin {
+                    scaffold_write: Some(Box::new(move |project, path, content| {
+                        let fail = attempts == failed_write;
+                        attempts += 1;
+                        if fail && !fail_after_write {
+                            return Err(Error::Failed("injected write failure".into()));
+                        }
+                        project.write_file(path, content)?;
+                        if fail {
+                            return Err(Error::Failed("injected failure after atomic write".into()));
+                        }
+                        Ok(())
+                    })),
+                    ..Default::default()
+                };
+                mock.answer_next_prompt(Some(&[choice]));
+                mock.answer_next_prompt(Some(&["Sample"]));
+                assert!(matches!(plugin.run_command("new-webforms-item", &ctx, Some(WEB)), Err(Error::Failed(message)) if message.contains("Retry New WebForms Item")));
+                let completed = failed_write + usize::from(fail_after_write);
+                for (index, file) in files.iter().enumerate() {
+                    let path = scanner::join_path(WEB, &file.name);
+                    assert_eq!(project.exists(&path).unwrap(), index < completed);
+                    if index < completed {
+                        assert_eq!(project.read_file(&path).unwrap(), file.content);
+                    }
+                }
+                let registered = register_items_in_csproj(CSPROJ, "", kind, "Sample").unwrap();
+                assert_eq!(project.read_file(PROJECT).unwrap(), if completed > files.len() { &registered } else { CSPROJ });
+                assert_eq!(host::storage::keys("scaffold:").unwrap().len(), 1);
+                assert!(mock.notifications().is_empty());
+                assert!(mock.project_view_refreshes().is_empty());
+                drop(plugin);
+                let writes = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+                let written = writes.clone();
+                let mut retry = WebFormsPlugin {
+                    scaffold_write: Some(Box::new(move |project, path, content| {
+                        if path != PROJECT {
+                            assert!(!project.exists(path)?);
+                        }
+                        written.borrow_mut().push(path.to_owned());
+                        project.write_file(path, content)
+                    })),
+                    ..Default::default()
+                };
+                mock.answer_next_prompt(Some(&[choice]));
+                mock.answer_next_prompt(Some(&["Sample"]));
+                retry.run_command("new-webforms-item", &ctx, Some(WEB)).unwrap();
+                assert_eq!(writes.borrow().len(), (files.len() + 1).saturating_sub(completed));
+                for file in &files {
+                    assert_eq!(project.read_file(&scanner::join_path(WEB, &file.name)).unwrap(), file.content);
+                }
+                assert_eq!(project.read_file(PROJECT).unwrap(), registered);
+                assert!(host::storage::keys("scaffold:").unwrap().is_empty());
+                assert_eq!(mock.notifications().len(), 1);
+                assert_eq!(host::open_editors().unwrap()[0].path, scanner::join_path(WEB, &files[0].name));
+            }
+        }
+    }
+}
+
+#[test]
+fn scaffold_retry_preserves_user_edits_and_latest_project_registration() {
+    let mock = MockHost::install().with_capabilities(&["project.read", "project.write", "editor.read", "storage"]);
+    mock.set_project_root(Some(ROOT));
+    mock.add_dir(WEB);
+    mock.add_file(PROJECT, CSPROJ);
+    mock.add_file("/Work/Portal/Web.config", "<configuration/>");
+    let ctx = mock.invocation();
+    let project = ctx.project().unwrap();
+    let markup = "/Work/Portal/Sample.aspx";
+    let source = format!("{markup}.cs");
+    let designer = format!("{markup}.designer.cs");
+    let mut plugin = WebFormsPlugin {
+        scaffold_write: Some(Box::new(|project, path, content| {
+            if path.ends_with(".aspx") {
+                project.write_file(path, content)
+            } else {
+                Err(Error::Failed("disk unavailable".into()))
+            }
+        })),
+        ..Default::default()
+    };
+    mock.answer_next_prompt(Some(&["aspx"]));
+    mock.answer_next_prompt(Some(&["Sample"]));
+    assert!(plugin.run_command("new-webforms-item", &ctx, Some(WEB)).is_err());
+    let generated = project.read_file(markup).unwrap();
+    project.write_file(markup, "user edited page").unwrap();
+    let latest = CSPROJ.replace("</Project>", "<ItemGroup><Compile Include=\"User.cs\" /></ItemGroup></Project>");
+    project.write_file(PROJECT, &latest).unwrap();
+    let mut retry = WebFormsPlugin {
+        scaffold_write: Some(Box::new(|_, _, _| panic!("writing with a conflicting page"))),
+        ..Default::default()
+    };
+    mock.answer_next_prompt(Some(&["aspx"]));
+    mock.answer_next_prompt(Some(&["Sample"]));
+    assert!(matches!(retry.run_command("new-webforms-item", &ctx, Some(WEB)), Err(Error::Invalid(message)) if message.contains("already exists or was edited")));
+    assert_eq!(project.read_file(markup).unwrap(), "user edited page");
+    assert_eq!(project.read_file(PROJECT).unwrap(), latest);
+    assert!(!project.exists(&source).unwrap());
+    assert!(!project.exists(&designer).unwrap());
+    project.write_file(markup, &generated).unwrap();
+    mock.open_editor(markup, "webforms", &generated, &[]);
+    mock.type_in_editor("unsaved changes");
+    mock.answer_next_prompt(Some(&["aspx"]));
+    mock.answer_next_prompt(Some(&["Sample"]));
+    assert!(matches!(retry.run_command("new-webforms-item", &ctx, Some(WEB)), Err(Error::Invalid(_))));
+    assert_eq!(project.read_bytes(markup).unwrap(), generated.as_bytes());
+    assert!(mock.editor_text().contains("unsaved changes"));
+    mock.open_editor("/Work/Portal/User.cs", "csharp", "user code", &[]);
+    retry.scaffold_write = None;
+    mock.answer_next_prompt(Some(&["aspx"]));
+    mock.answer_next_prompt(Some(&["Sample"]));
+    retry.run_command("new-webforms-item", &ctx, Some(WEB)).unwrap();
+    let registered = project.read_file(PROJECT).unwrap();
+    assert!(registered.contains("<Compile Include=\"User.cs\" />"));
+    assert_eq!(registered.matches("<Content Include=\"Sample.aspx\" />").count(), 1);
+    assert!(host::storage::keys("scaffold:").unwrap().is_empty());
+}
+
+#[test]
+fn scaffold_rejects_existing_identical_files_without_recovery_and_missing_storage() {
+    let mock = MockHost::install().with_capabilities(&["project.read", "project.write", "editor.read", "storage"]);
+    mock.set_project_root(Some(ROOT));
+    mock.add_dir(WEB);
+    mock.add_file(PROJECT, CSPROJ);
+    mock.add_file("/Work/Portal/Web.config", "<configuration/>");
+    let files = scaffold::generate_item_files(scaffold::ItemKind::WebForm, "Sample", "Portal");
+    let markup = "/Work/Portal/Sample.aspx";
+    mock.add_file(markup, &files[0].content);
+    let mut plugin = WebFormsPlugin {
+        scaffold_write: Some(Box::new(|_, _, _| panic!("writing over an existing file"))),
+        ..Default::default()
+    };
+    mock.answer_next_prompt(Some(&["aspx"]));
+    mock.answer_next_prompt(Some(&["Sample"]));
+    assert!(matches!(plugin.run_command("new-webforms-item", &mock.invocation(), Some(WEB)), Err(Error::Invalid(_))));
+    assert!(host::storage::keys("scaffold:").unwrap().is_empty());
+    let mock = mock.with_capabilities(&["project.read", "project.write", "editor.read"]);
+    mock.answer_next_prompt(Some(&["aspx"]));
+    mock.answer_next_prompt(Some(&["Other"]));
+    assert!(matches!(plugin.run_command("new-webforms-item", &mock.invocation(), Some(WEB)), Err(Error::Denied(cap)) if cap == "storage"));
+    assert!(!mock.invocation().project().unwrap().exists("/Work/Portal/Other.aspx").unwrap());
+}
+
+#[test]
+fn scaffold_stops_on_files_created_during_creation_and_keeps_project_edits() {
+    let mock = MockHost::install().with_capabilities(&["project.read", "project.write", "editor.read", "storage"]);
+    mock.set_project_root(Some(ROOT));
+    mock.add_dir(WEB);
+    mock.add_file(PROJECT, CSPROJ);
+    mock.add_file("/Work/Portal/Web.config", "<configuration/>");
+    let ctx = mock.invocation();
+    let mut plugin = WebFormsPlugin {
+        scaffold_write: Some(Box::new(|project, path, content| {
+            project.write_file(path, content)?;
+            project.write_file("/Work/Portal/Sample.aspx.cs", "concurrent user file")?;
+            project.write_file(PROJECT, "<Project><PropertyGroup><UserSetting>keep</UserSetting></PropertyGroup></Project>")
+        })),
+        ..Default::default()
+    };
+    mock.answer_next_prompt(Some(&["aspx"]));
+    mock.answer_next_prompt(Some(&["Sample"]));
+    assert!(plugin.run_command("new-webforms-item", &ctx, Some(WEB)).is_err());
+    let project = ctx.project().unwrap();
+    assert_eq!(project.read_file("/Work/Portal/Sample.aspx.cs").unwrap(), "concurrent user file");
+    assert!(!project.exists("/Work/Portal/Sample.aspx.designer.cs").unwrap());
+    assert!(project.read_file(PROJECT).unwrap().contains("<UserSetting>keep</UserSetting>"));
+    assert_eq!(host::storage::keys("scaffold:").unwrap().len(), 1);
+    assert!(mock.notifications().is_empty());
+}
+
+#[test]
+fn scaffold_registers_against_project_changes_made_during_file_creation() {
+    let mock = MockHost::install().with_capabilities(&["project.read", "project.write", "editor.read", "storage"]);
+    mock.set_project_root(Some(ROOT));
+    mock.add_dir(WEB);
+    mock.add_file(PROJECT, CSPROJ);
+    mock.add_file("/Work/Portal/Web.config", "<configuration/>");
+    let mut plugin = WebFormsPlugin {
+        scaffold_write: Some(Box::new(|project, path, content| {
+            project.write_file(path, content)?;
+            if path.ends_with(".aspx") {
+                project.write_file(PROJECT, &CSPROJ.replace("</Project>", "<ItemGroup><Content Include=\"User.txt\" /></ItemGroup></Project>"))?;
+            }
+            Ok(())
+        })),
+        ..Default::default()
+    };
+    mock.answer_next_prompt(Some(&["aspx"]));
+    mock.answer_next_prompt(Some(&["Sample"]));
+    let ctx = mock.invocation();
+    plugin.run_command("new-webforms-item", &ctx, Some(WEB)).unwrap();
+    let xml = ctx.project().unwrap().read_file(PROJECT).unwrap();
+    assert!(xml.contains("<Content Include=\"User.txt\" />"));
+    assert_eq!(xml.matches("<Content Include=\"Sample.aspx\" />").count(), 1);
+    assert!(host::storage::keys("scaffold:").unwrap().is_empty());
+}
+
+#[test]
+fn scaffold_rejects_changed_pending_templates_and_invalid_recovery_before_writing() {
+    let mock = MockHost::install().with_capabilities(&["project.read", "project.write", "editor.read", "storage"]);
+    mock.set_project_root(Some(ROOT));
+    mock.add_dir(WEB);
+    mock.add_file(PROJECT, CSPROJ);
+    mock.add_file("/Work/Portal/Web.config", "<configuration/>");
+    let mut plugin = WebFormsPlugin {
+        scaffold_write: Some(Box::new(|_, _, _| Err(Error::Failed("disk unavailable".into())))),
+        ..Default::default()
+    };
+    let ctx = mock.invocation();
+    mock.answer_next_prompt(Some(&["aspx"]));
+    mock.answer_next_prompt(Some(&["Sample"]));
+    assert!(plugin.run_command("new-webforms-item", &ctx, Some(WEB)).is_err());
+    let key = host::storage::keys("scaffold:").unwrap().pop().unwrap();
+    let pending = host::storage::get(&key).unwrap().unwrap();
+    let files = scaffold::generate_item_files(scaffold::ItemKind::WebForm, "Sample", "Different.Namespace");
+    host::storage::set(&key, &serde_json::to_string(&files).unwrap()).unwrap();
+    plugin.scaffold_write = Some(Box::new(|_, _, _| panic!("writing after recovery validation failed")));
+    mock.answer_next_prompt(Some(&["aspx"]));
+    mock.answer_next_prompt(Some(&["Sample"]));
+    assert!(matches!(plugin.run_command("new-webforms-item", &ctx, Some(WEB)), Err(Error::Invalid(message)) if message.contains("different generated content")));
+    host::storage::set(&key, "invalid recovery JSON").unwrap();
+    mock.answer_next_prompt(Some(&["aspx"]));
+    mock.answer_next_prompt(Some(&["Sample"]));
+    assert!(matches!(plugin.run_command("new-webforms-item", &ctx, Some(WEB)), Err(Error::Failed(message)) if message.contains("Could not read the pending")));
+    assert_eq!(ctx.project().unwrap().read_file(PROJECT).unwrap(), CSPROJ);
+    assert!(!ctx.project().unwrap().exists("/Work/Portal/Sample.aspx").unwrap());
+    host::storage::set(&key, &pending).unwrap();
+    plugin.scaffold_write = None;
+    mock.answer_next_prompt(Some(&["aspx"]));
+    mock.answer_next_prompt(Some(&["Sample"]));
+    plugin.run_command("new-webforms-item", &ctx, Some(WEB)).unwrap();
+    assert!(host::storage::keys("scaffold:").unwrap().is_empty());
 }
 
 #[test]

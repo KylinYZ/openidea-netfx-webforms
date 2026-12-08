@@ -8,8 +8,9 @@ public static class DapDispatcher
 {
     private static object Capabilities => new {
         supportsConfigurationDoneRequest = true, supportsTerminateRequest = true,
-        supportsConditionalBreakpoints = true, supportsHitConditionalBreakpoints = true, supportsEvaluateForHovers = true,
-        exceptionBreakpointFilters = new[] { new { filter = "all", label = "All exceptions", @default = false }, new { filter = "user-unhandled", label = "Unhandled exceptions", @default = true } }
+        supportsConditionalBreakpoints = true, supportsHitConditionalBreakpoints = true, supportsEvaluateForHovers = true, supportsExceptionInfoRequest = true,
+        supportsExceptionFilterOptions = true,
+        exceptionBreakpointFilters = new[] { new { filter = "all", label = "All Exceptions (First-Chance)", @default = false, supportsCondition = true, conditionDescription = "Comma-separated exception type names (optional)" }, new { filter = "user-unhandled", label = "User-Unhandled Exceptions", @default = true, supportsCondition = true, conditionDescription = "Comma-separated exception type names (optional)" } }
     };
     public static async Task<int> RunAsync()
     {

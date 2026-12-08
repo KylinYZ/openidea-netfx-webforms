@@ -28,21 +28,22 @@ public sealed class ClrDebugCallbacks
                         case LoadModuleCorDebugManagedCallbackEventArgs loaded: session.LoadModule(loaded.Module); break;
                         case UnloadModuleCorDebugManagedCallbackEventArgs unloaded: session.UnloadModule(unloaded.Module); break;
                         case BreakpointCorDebugManagedCallbackEventArgs hit:
-                            if (session.ShouldBreak(hit)) { session.Stop(hit.Thread, "breakpoint"); resume = false; }
+                            if (!session.IsEvaluating) { session.HandleBreakpoint(hit); resume = false; }
                             break;
                         case StepCompleteCorDebugManagedCallbackEventArgs step:
                             if (!session.RepeatStep(step.Thread)) { session.Stop(step.Thread, "step"); resume = false; }
                             break;
                         case BreakCorDebugManagedCallbackEventArgs stopped:
                             session.Stop(stopped.Thread, "pause"); resume = false; break;
+                        case EvalCompleteCorDebugManagedCallbackEventArgs completed:
+                            session.CompleteEvaluation(completed.Eval, false); resume = false; break;
+                        case EvalExceptionCorDebugManagedCallbackEventArgs failed:
+                            session.CompleteEvaluation(failed.Eval, true); resume = false; break;
                         case Exception2CorDebugManagedCallbackEventArgs exception:
-                            if ((session.BreakOnUnhandled && exception.EventType == CorDebugExceptionCallbackType.DEBUG_EXCEPTION_UNHANDLED) ||
-                                (session.BreakOnAll && exception.EventType == CorDebugExceptionCallbackType.DEBUG_EXCEPTION_FIRST_CHANCE))
-                            { session.Stop(exception.Thread, "exception"); resume = false; }
+                            if (!session.IsEvaluating && session.HandleException(exception)) resume = false;
                             break;
-                        case ExceptionCorDebugManagedCallbackEventArgs exception:
-                            if ((session.BreakOnUnhandled && exception.Unhandled != 0) || (session.BreakOnAll && exception.Unhandled == 0))
-                            { session.Stop(exception.Thread, "exception"); resume = false; }
+                        case ExceptionCorDebugManagedCallbackEventArgs:
+                            // Desktop CLR v4 reports Exception2; legacy notifications must not stop twice.
                             break;
                         case ExitProcessCorDebugManagedCallbackEventArgs exited:
                             session.Exited(exited.Process); resume = false; break;

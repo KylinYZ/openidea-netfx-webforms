@@ -11,7 +11,7 @@
   <main>
     <p id="connection" class="muted" role="status" hidden></p>
     <form id="config" novalidate>
-      <section aria-labelledby="project-heading">
+      <section aria-labelledby="project-heading" data-iis>
         <h2 id="project-heading" data-text="Web Project (.csproj)">Web Project (.csproj)</h2>
         <div class="fields">
           <label><span data-text="Discovered projects">Discovered projects</span><select id="project-choice"></select></label>
@@ -27,9 +27,13 @@
             <select id="launchMode">
               <option value="directory" data-text="Direct Directory + Port">Direct Directory + Port</option>
               <option value="applicationhost" data-text="applicationhost.config Site">applicationhost.config Site</option>
+              <option value="attach" data-text="Attach to Process">Attach to Process</option>
             </select>
           </label>
-          <label><span data-text="CLR version">CLR version</span><select id="clrVersion"><option value="v4.0">v4.0</option></select></label>
+          <label data-iis><span data-text="CLR version">CLR version</span><select id="clrVersion"><option value="v4.0">v4.0</option></select></label>
+        </div>
+        <div id="attach-fields" class="fields" hidden>
+          <label><span data-text="Process ID (PID)">Process ID (PID)</span><input id="attachPid" type="text" inputmode="numeric" maxlength="10" aria-describedby="attachPid-error" required><span id="attachPid-error" class="error" hidden></span></label>
         </div>
         <div id="directory-fields" class="fields">
           <label><span data-text="Web project directory">Web project directory</span><input id="webDir" type="text" maxlength="4096" aria-describedby="webDir-error" spellcheck="false" required><span id="webDir-error" class="error" hidden></span></label>
@@ -48,7 +52,7 @@
           </dl>
           <button id="switch-directory" type="button" data-text="Switch to Directory + Port Mode">Switch to Directory + Port Mode</button>
         </aside>
-        <div class="fields">
+        <div class="fields" data-iis>
           <label><span data-text="IIS Express Bitness">IIS Express Bitness</span>
             <select id="bitness" aria-describedby="bitness-hint">
               <option value="auto" data-text="Auto">Auto</option>
@@ -60,7 +64,7 @@
         </div>
       </section>
 
-      <section aria-labelledby="build-heading">
+      <section aria-labelledby="build-heading" data-iis>
         <h2 id="build-heading" data-text="Before Launch Build">Before Launch Build</h2>
         <div class="fields">
           <label><span data-text="Build mode">Build mode</span>
@@ -77,10 +81,10 @@
       </section>
 
       <section aria-labelledby="startup-heading">
-        <h2 id="startup-heading" data-text="Browser & Startup">Browser &amp; Startup</h2>
+        <h2 id="startup-heading" data-text="Browser & Startup" data-iis>Browser &amp; Startup</h2>
         <div class="fields">
-          <label class="checkbox wide"><input id="openBrowser" type="checkbox" checked><span data-text="Open browser after launch">Open browser after launch</span></label>
-          <label class="wide"><span data-text="Start URL or relative path">Start URL or relative path</span><input id="startPath" type="text" maxlength="4096" placeholder="/Default.aspx" spellcheck="false"></label>
+          <label class="checkbox wide" data-iis><input id="openBrowser" type="checkbox" checked><span data-text="Open browser after launch">Open browser after launch</span></label>
+          <label class="wide" data-iis><span data-text="Start URL or relative path">Start URL or relative path</span><input id="startPath" type="text" maxlength="4096" placeholder="/Default.aspx" spellcheck="false"></label>
           <label class="wide"><span data-text="netfxdbg launch arguments">netfxdbg launch arguments</span><textarea id="preview" readonly rows="3" spellcheck="false"></textarea></label>
         </div>
       </section>

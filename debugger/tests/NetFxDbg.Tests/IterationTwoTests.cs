@@ -236,7 +236,7 @@ public sealed class IterationTwoTests : IClassFixture<BuiltFixtures>
         Assert.Empty(apphost.RootElement.GetProperty("sites").EnumerateArray());
         Assert.Empty(apphost.RootElement.GetProperty("configs").EnumerateArray());
         Assert.NotEmpty(await RunCli("build", "--project", Path.Combine(BuiltFixtures.Fixture("45"), "FixtureWebForms45.csproj"), "--mode", "safe"));
-        Assert.Contains("0.2.0", await RunCli("--version")); Assert.Contains("--interpreter=vscode", await RunCli("--help"));
+        Assert.Contains("0.3.0", await RunCli("--version")); Assert.Contains("--interpreter=vscode", await RunCli("--help"));
         foreach (var shell in new[] { Path.Combine(Environment.SystemDirectory, "cmd.exe"), Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe") })
             Assert.Throws<ArgumentException>(() => SecurityValidator.ValidateTargetExecutable(shell));
     }
@@ -398,8 +398,8 @@ public sealed class IterationTwoTests : IClassFixture<BuiltFixtures>
     [Theory]
     [InlineData("netfxdbg", null)]
     [InlineData("NETFXDBG.EXE", "")]
-    [InlineData(@"C:\Users\example\.dotnet\tools\netfxdbg", " ")]
-    [InlineData(@"C:\Users\example\.dotnet\tools\netfxdbg.exe", "\t")]
+    [InlineData(@"C:\Fixtures\dotnet\tools\netfxdbg", " ")]
+    [InlineData(@"C:\Fixtures\dotnet\tools\netfxdbg.exe", "\t")]
     public void WrapperPathsAndBlankWorkingDirectoriesResolve(string program, string? cwd)
     {
         using var json = JsonDocument.Parse(JsonSerializer.Serialize(new { program, args = new[] { "run", "--bitness", "x64", "--path", BuiltFixtures.Fixture("48"), "--port", "17848", "--clr", "v4.0" }, cwd }));

@@ -15,6 +15,8 @@ public sealed class SymbolProvider : IDisposable
     private readonly Dictionary<string, List<SourcePoint>> _source = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<(uint, uint), SourcePoint> _offsets = [];
     private readonly Dictionary<uint, List<SourcePoint>> _methods = [];
+    public IReadOnlyCollection<string> DocumentPaths => _source.Keys;
+    private static string NormalizeDocument(string url) => Path.GetFullPath(url.StartsWith("file://", StringComparison.OrdinalIgnoreCase) ? new Uri(url).LocalPath : url).Replace('/', '\\');
     public SymbolProvider(string modulePath, IEnumerable<string>? symbolSearchPaths = null)
     {
         var full = SecurityValidator.Canonicalize(modulePath);
@@ -32,8 +34,8 @@ public sealed class SymbolProvider : IDisposable
                     var url = point.Document?.Url;
                     if (string.IsNullOrWhiteSpace(url)) continue;
                     string source;
-                    try { source = Path.GetFullPath(url).Replace('/', '\\'); }
-                    catch (Exception error) when (error is ArgumentException or NotSupportedException or PathTooLongException) { continue; }
+                    try { source = NormalizeDocument(url); }
+                    catch (Exception error) when (error is ArgumentException or NotSupportedException or PathTooLongException or UriFormatException) { continue; }
                     var token = method.MDToken.Raw; var item = new SourcePoint(token, instruction.Offset, point.StartLine, point.EndLine, point.StartColumn, point.EndColumn, source);
                     if (!_methods.TryGetValue(token, out var methodPoints)) _methods[token] = methodPoints = [];
                     methodPoints.Add(item);
@@ -58,16 +60,17 @@ public sealed class SymbolProvider : IDisposable
         }
         return null;
     }
-    public IReadOnlyList<SourcePoint> Find(string sourcePath, int line) => _source.TryGetValue(Path.GetFullPath(sourcePath).Replace('/', '\\'), out var points) ? points.Where(point => point.StartLine == line).ToArray() : [];
+    public IReadOnlyList<SourcePoint> Find(string sourcePath, int line) => _source.TryGetValue(NormalizeDocument(sourcePath), out var points) ? points.Where(point => point.StartLine == line).ToArray() : [];
     public IReadOnlyList<SourcePoint> FindNearest(string sourcePath, int line)
     {
-        if (!_source.TryGetValue(Path.GetFullPath(sourcePath).Replace('/', '\\'), out var points)) return [];
+        if (!_source.TryGetValue(NormalizeDocument(sourcePath), out var points)) return [];
+        static SourcePoint[] Unique(IEnumerable<SourcePoint> items) => items.GroupBy(p => (p.MethodToken, p.StartLine)).Select(g => g.MinBy(p => p.IlOffset)!).ToArray();
         var exact = points.Where(p => p.StartLine == line).ToArray();
-        if (exact.Length != 0) return exact;
+        if (exact.Length != 0) return Unique(exact);
         var covering = points.Where(p => p.StartLine <= line && p.EndLine >= line).ToArray();
-        if (covering.Length != 0) return covering;
+        if (covering.Length != 0) return Unique(covering);
         var next = points.FirstOrDefault(p => p.StartLine > line && p.StartLine <= line + 5);
-        return next == null ? [] : points.Where(p => p.StartLine == next.StartLine).ToArray();
+        return next == null ? [] : Unique(points.Where(p => p.StartLine == next.StartLine));
     }
     public IReadOnlyList<SourcePoint> GetSequencePointsForMethod(uint methodToken) => _methods.TryGetValue(methodToken, out var points) ? points.ToArray() : [];
     public string GetMethodDisplayName(uint methodToken) => _module.ResolveToken(methodToken) is MethodDef method

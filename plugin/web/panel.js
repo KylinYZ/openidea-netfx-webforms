@@ -16,6 +16,11 @@
     'Create/Update Run Config': '创建或更新运行配置',
     'Safe Build': '安全编译',
     'Full Build': '完整编译',
+    Clean: '清理',
+    Rebuild: '重新生成',
+    'Build Solution': '生成解决方案',
+    'Admin required': '需要管理员权限',
+    'App Pool': '应用程序池',
     'Open .csproj': '打开 .csproj',
     'Stale physical path': '物理路径已过时',
     'No bindings reported.': '未报告站点绑定。',
@@ -148,6 +153,8 @@
         action('Create/Update Run Config', { type: 'upsert-config', projectPath }, true),
         action('Safe Build', { type: 'build', projectPath, mode: 'safe' }),
         action('Full Build', { type: 'build', projectPath, mode: 'full' }),
+        action('Clean', { type: 'build', projectPath, mode: 'clean' }),
+        action('Rebuild', { type: 'build', projectPath, mode: 'rebuild' }),
         action('Open .csproj', { type: 'open-file', path: projectPath }),
       ])];
     });
@@ -174,7 +181,10 @@
     const cards = list(snapshot.processes).flatMap((process) => {
       const pid = Number(process.pid);
       if (!Number.isSafeInteger(pid) || pid <= 0) return [];
-      return [card(text(process.name) || `PID ${pid}`, [[`PID ${pid}`], [text(process.bitness)]], [text(process.site)], [
+      const badges = [[`PID ${pid}`], [text(process.bitness)]];
+      if (enabled(process.isElevatedRequired)) badges.push([tr('Admin required'), true]);
+      const appPool = text(process.appPool);
+      return [card(text(process.name) || `PID ${pid}`, badges, [text(process.site), appPool && `${tr('App Pool')} · ${appPool}`], [
         action('Attach', { type: 'attach-pid', pid }),
       ])];
     });

@@ -7,7 +7,7 @@ using static ClrDebug.Extensions;
 
 namespace NetFxDbg.Engine;
 
-public sealed class ClrDebugSession : IDisposable
+public sealed partial class ClrDebugSession : IDisposable
 {
     internal sealed record LoadedModule(CorDebugModule Module, SymbolProvider Symbols);
     internal sealed record BoundBreakpoint(CorDebugModule Module, CorDebugFunctionBreakpoint Breakpoint);
@@ -24,6 +24,7 @@ public sealed class ClrDebugSession : IDisposable
     internal readonly List<LoadedModule> Modules = [];
     internal readonly List<SourceBreakpoint> Breakpoints = [];
     private readonly Dictionary<int, CorDebugILFrame> _frames = [];
+    private readonly Dictionary<int, (int ThreadId, int Depth)> _frameLocations = [];
     private readonly VariableInspector _variables = new();
     private readonly ExpressionEvaluator _evaluator;
     private CorDebug? _debugger;
@@ -35,14 +36,20 @@ public sealed class ClrDebugSession : IDisposable
     private System.Diagnostics.Process? _nativeProcess;
     internal string[] SymbolSearchPaths = [];
     private bool _isAttach, _disposed, _exited;
+    private bool _supportsInvalidatedEvent;
     internal bool Paused, Configured, BreakOnAll, BreakOnUnhandled = true;
+    internal bool JustMyCode = true;
+    internal string[] AllExceptionTypeFilters = [], UnhandledExceptionTypeFilters = [];
+    internal sealed record ExceptionInfo(string ExceptionId, string Description, string BreakMode);
+    internal ExceptionInfo? LastExceptionInfo;
+    private readonly Dictionary<int, bool> _userThrows = [];
     internal CorDebugThread? StoppedThread;
     private int _nextBreakpoint, _nextFrame;
     private CorDebugStepper? _stepper;
     private (uint Token, int Line, string Path)? _stepOrigin;
     private bool _stepIn;
     private int _stepAttempts;
-    public ClrDebugSession(DapTransport transport) { _transport = transport; _evaluator = new(_variables); }
+    public ClrDebugSession(DapTransport transport) { _transport = transport; _evaluator = new(_variables); _variables.Invoke = InvokeFunction; }
     internal void Emit(string name, object? body = null) => _transport.Event(name, body).GetAwaiter().GetResult();
     internal void Output(string category, string text) => Emit("output", new { category, output = text });
     private void InitializeDebugger()
@@ -57,11 +64,12 @@ public sealed class ClrDebugSession : IDisposable
     }
     public object? Handle(JsonElement request)
     {
+        lock (Gate) { while (_breakpointPending) Monitor.Wait(Gate); }
         var command = request.Text("command");
         var args = request.TryGetProperty("arguments", out var arguments) ? arguments : default;
         switch (command)
         {
-            case "initialize": return DapProtocol.Capabilities;
+            case "initialize": _supportsInvalidatedEvent = args.Flag("supportsInvalidatedEvent"); return DapProtocol.Capabilities;
             case "launch": Launch(args); return new { };
             case "attach": Attach(args); return new { };
             case "configurationDone":
@@ -69,8 +77,14 @@ public sealed class ClrDebugSession : IDisposable
                 return new { };
             case "setBreakpoints": return SetBreakpoints(args);
             case "setExceptionBreakpoints":
-                lock (Gate) { var filters = args.Strings("filters"); BreakOnAll = filters.Contains("all"); BreakOnUnhandled = filters.Contains("user-unhandled"); }
-                return new { breakpoints = Array.Empty<object>() };
+                lock (Gate) return SetExceptionBreakpoints(args);
+            case "exceptionInfo":
+                lock (Gate) {
+                    RequirePaused();
+                    var info = LastExceptionInfo ?? throw new InvalidOperationException("No exception stop is active.");
+                    if (args.Number("threadId", StoppedThread!.Id) != StoppedThread!.Id) throw new ArgumentException("No exception stop on this thread.");
+                    return new { exceptionId = info.ExceptionId, description = info.Description, breakMode = info.BreakMode, details = new { message = info.Description, typeName = info.ExceptionId } };
+                }
             case "threads":
                 return WithStopped(() => new { threads = RequireProcess().Threads.Select(t => new { id = t.Id, name = $"Managed thread {t.Id}" }).ToArray() });
             case "stackTrace": lock (Gate) return StackTrace(args);
@@ -82,8 +96,13 @@ public sealed class ClrDebugSession : IDisposable
             case "variables": lock (Gate) { RequirePaused(); return new { variables = _variables.Get(args.Number("variablesReference")).Select(v => v.ToDap()).ToArray() }; }
             case "evaluate":
                 lock (Gate) {
-                    var frame = args.Number("frameId") is var id && id != 0 ? Frame(id) : CurrentFrame();
-                    var evaluated = _evaluator.Evaluate(args.Text("expression") ?? "", _variables.FrameVariables(frame, Symbols(frame.Function.Module)));
+                    var id = args.Number("frameId");
+                    IReadOnlyList<InspectedVariable> Locals()
+                    {
+                        var frame = id != 0 ? Frame(id) : CurrentFrame();
+                        return _variables.FrameVariables(frame, Symbols(frame.Function.Module));
+                    }
+                    var evaluated = _evaluator.Evaluate(args.Text("expression") ?? "", Locals, args.Text("context") != "hover");
                     return new { result = evaluated.value, type = evaluated.type, variablesReference = evaluated.variablesReference };
                 }
             case "continue": lock (Gate) { Resume(); return new { allThreadsContinued = true }; }
@@ -94,6 +113,11 @@ public sealed class ClrDebugSession : IDisposable
                 process.Stop(0);
                 lock (Gate)
                 {
+                    if (_breakpointPending)
+                    {
+                        process.Continue(false);
+                        return new { };
+                    }
                     // A callback owns its own stop count; release only our explicit stop.
                     if (Paused)
                     {
@@ -116,6 +140,10 @@ public sealed class ClrDebugSession : IDisposable
     }
     private void Launch(JsonElement args)
     {
+        if (LaunchOptions.TryResolveAttachWrapper(args, out var attachPid, out var wrapperCwd)) {
+            AttachByPid(attachPid, wrapperCwd ?? args.Text("cwd"), args.Strings("symbolSearchPaths"), args); return;
+        }
+        JustMyCode = ReadJustMyCode(args);
         var launch = LaunchOptions.Resolve(args);
         var actual = Environment.Is64BitProcess ? TargetBitness.X64 : TargetBitness.X86;
         if (actual != launch.Bitness) throw new ArgumentException("Launch target does not match engine bitness.");
@@ -130,14 +158,28 @@ public sealed class ClrDebugSession : IDisposable
     }
     private void Attach(JsonElement args)
     {
-        var pid = args.Number("processId");
+        AttachByPid(args.Number("processId"), args.Text("cwd"), args.Strings("symbolSearchPaths"), args);
+    }
+    private static bool ReadJustMyCode(JsonElement args)
+    {
+        if (!args.TryGetProperty("justMyCode", out var value)) return true;
+        if (value.ValueKind is not (JsonValueKind.True or JsonValueKind.False)) throw new ArgumentException("justMyCode must be a boolean.");
+        return value.GetBoolean();
+    }
+    private void AttachByPid(int pid, string? cwd, string[] symbolSearchPaths, JsonElement args)
+    {
+        if (pid <= 0) throw new ArgumentException("processId must be positive.");
+        JustMyCode = ReadJustMyCode(args);
         if (PeBitnessInspector.GetProcessBitness(pid) != (Environment.Is64BitProcess ? TargetBitness.X64 : TargetBitness.X86)) throw new ArgumentException("Attach target does not match engine bitness.");
-        SymbolSearchPaths = args.Strings("symbolSearchPaths");
-        var cwd = args.Text("cwd");
+        SymbolSearchPaths = symbolSearchPaths.Select(SecurityValidator.Canonicalize).ToArray();
+        if (cwd != null) cwd = SecurityValidator.ExistingDirectory(cwd);
         if (cwd != null && Directory.Exists(Path.Combine(cwd, "bin"))) SymbolSearchPaths = [.. SymbolSearchPaths, Path.Combine(cwd, "bin")];
-        InitializeDebugger(); _isAttach = true;
         using var target = System.Diagnostics.Process.GetProcessById(pid);
-        var loadedRuntimes = _metaHost!.EnumerateLoadedRuntimes(target.Handle).ToArray();
+        nint handle;
+        try { handle = target.Handle; }
+        catch (System.ComponentModel.Win32Exception error) when (error.NativeErrorCode == 5) { throw PeBitnessInspector.AccessDenied(pid); }
+        InitializeDebugger(); _isAttach = true;
+        var loadedRuntimes = _metaHost!.EnumerateLoadedRuntimes(handle).ToArray();
         if (!loadedRuntimes.Any(raw => new CLRRuntimeInfo((ICLRRuntimeInfo)raw).VersionString == "v4.0.30319"))
             throw new ArgumentException("Target has no loaded Desktop CLR v4.0.30319.");
         Process = _debugger!.DebugActiveProcess(pid, false);
@@ -159,13 +201,86 @@ public sealed class ClrDebugSession : IDisposable
         try { module.EnableJITDebugging(true, false); } catch (Exception error) when (error is COMException) { }
         try { module.JITCompilerFlags = CorDebugJITCompilerFlags.CORDEBUG_JIT_DISABLE_OPTIMIZATION; } catch (Exception error) when (error is COMException) { }
         if (Modules.Any(item => SameModule(item.Module, module))) return;
-        var path = module.Name;
-        if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) return;
-        SymbolProvider symbols;
-        try { symbols = new SymbolProvider(path, SymbolSearchPaths); }
-        catch (Exception error) when (error is FileNotFoundException or BadImageFormatException or IOException or ArgumentException) { return; }
+        var path = module.Name.TrimEnd('\0');
+        if (path.StartsWith(@"\\?\", StringComparison.Ordinal)) path = path[4..];
+        SymbolProvider? symbols = null;
+        if (!string.IsNullOrWhiteSpace(path) && File.Exists(path)) {
+            try { symbols = new SymbolProvider(path, SymbolSearchPaths); }
+            catch (Exception error) when (error is BadImageFormatException or IOException or ArgumentException or UnauthorizedAccessException) { }
+        }
+        var isUserModule = symbols?.DocumentPaths.Count > 0 && !IsFrameworkPath(path);
+        try { module.SetJMCStatus(isUserModule, 0, null); } catch (COMException) { }
+        if (symbols == null) return;
         var loaded = new LoadedModule(module, symbols); Modules.Add(loaded);
         foreach (var breakpoint in Breakpoints) Bind(breakpoint, loaded);
+    }
+    private static bool IsFrameworkPath(string path)
+    {
+        var windows = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+        return path.StartsWith(Path.Combine(windows, "Microsoft.NET") + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)
+            || path.StartsWith(Path.Combine(windows, "assembly") + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)
+            || path.Contains("\\GAC_", StringComparison.OrdinalIgnoreCase);
+    }
+    private bool IsUserFrame(CorDebugFrame? frame)
+    {
+        try { return frame != null && !IsFrameworkPath(frame.Function.Module.Name) && Symbols(frame.Function.Module)?.DocumentPaths.Count > 0; }
+        catch (COMException) { return false; }
+    }
+    private object SetExceptionBreakpoints(JsonElement args)
+    {
+        var filters = args.Strings("filters");
+        BreakOnAll = filters.Contains("all"); BreakOnUnhandled = filters.Contains("user-unhandled");
+        AllExceptionTypeFilters = []; UnhandledExceptionTypeFilters = [];
+        var options = args.TryGetProperty("filterOptions", out var list) ? list.EnumerateArray().ToArray() : [];
+        foreach (var option in options) {
+            var types = (option.Text("condition") ?? "").Split([',', ';'], StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+            switch (option.Text("filterId")) {
+                case "all": BreakOnAll = true; AllExceptionTypeFilters = types; break;
+                case "user-unhandled": BreakOnUnhandled = true; UnhandledExceptionTypeFilters = types; break;
+            }
+        }
+        return new { breakpoints = options.Select(_ => new { verified = true }).ToArray() };
+    }
+    internal ExceptionInfo InspectException(CorDebugThread thread)
+    {
+        var typeName = "System.Exception"; var message = "";
+        try {
+            CorDebugValue value = thread.CurrentException;
+            var reference = value.As<CorDebugReferenceValue>();
+            if (reference.IsNull) return new(typeName, message, "always");
+            var obj = reference.Dereference().As<CorDebugObjectValue>();
+            var cls = obj.Class;
+            typeName = cls.Module.GetMetaDataInterface<MetaDataImport>().GetTypeDefProps(cls.Token).szTypeDef;
+            for (var type = obj.ExactType; type != null; type = type.Base) {
+                cls = type.Class;
+                if (cls == null) break;
+                var metadata = cls.Module.GetMetaDataInterface<MetaDataImport>();
+                foreach (var field in metadata.EnumFields(cls.Token)) {
+                    if (metadata.GetFieldProps(field).szField != "_message") continue;
+                    var text = obj.GetFieldValue(cls.Raw, field).As<CorDebugReferenceValue>();
+                    if (!text.IsNull) { var str = text.Dereference().As<CorDebugStringValue>(); message = str.GetString(str.Length + 1); }
+                    return new(typeName, message, "always");
+                }
+            }
+        }
+        catch (Exception error) when (error is COMException or InvalidCastException) { }
+        return new(typeName, message, "always");
+    }
+    internal bool HandleException(Exception2CorDebugManagedCallbackEventArgs exception)
+    {
+        var kind = exception.EventType;
+        if (kind == CorDebugExceptionCallbackType.DEBUG_EXCEPTION_FIRST_CHANCE)
+            _userThrows[exception.Thread.Id] = IsUserFrame(exception.Frame) || IsUserFrame(ManagedFrames(exception.Thread).FirstOrDefault());
+        var all = BreakOnAll && kind == CorDebugExceptionCallbackType.DEBUG_EXCEPTION_FIRST_CHANCE;
+        var unhandled = BreakOnUnhandled && (kind == CorDebugExceptionCallbackType.DEBUG_EXCEPTION_UNHANDLED ||
+            (JustMyCode && kind == CorDebugExceptionCallbackType.DEBUG_EXCEPTION_CATCH_HANDLER_FOUND &&
+             _userThrows.GetValueOrDefault(exception.Thread.Id) && !IsUserFrame(exception.Frame)));
+        if (!all && !unhandled) return false;
+        var info = InspectException(exception.Thread);
+        var types = all ? AllExceptionTypeFilters : UnhandledExceptionTypeFilters;
+        if (types.Length != 0 && !types.Any(t => t.Equals(info.ExceptionId, StringComparison.OrdinalIgnoreCase) || t.Equals(info.ExceptionId[(info.ExceptionId.LastIndexOf('.') + 1)..], StringComparison.OrdinalIgnoreCase))) return false;
+        LastExceptionInfo = info with { BreakMode = all ? "always" : kind == CorDebugExceptionCallbackType.DEBUG_EXCEPTION_UNHANDLED ? "unhandled" : "userUnhandled" };
+        Stop(exception.Thread, "exception"); return true;
     }
     internal static bool SameModule(CorDebugModule left, CorDebugModule right) => Equals(left.Raw, right.Raw);
     internal void UnloadModule(CorDebugModule module)
@@ -221,7 +336,18 @@ public sealed class ClrDebugSession : IDisposable
         var running = process != null && !Paused && process.IsRunning;
         var stopped = false;
         if (running) { process!.Stop(0); stopped = true; }
-        try { lock (Gate) return operation(); }
+        try
+        {
+            lock (Gate)
+            {
+                if (stopped && _breakpointPending)
+                {
+                    process!.Continue(false); stopped = false;
+                    while (_breakpointPending) Monitor.Wait(Gate);
+                }
+                return operation();
+            }
+        }
         finally
         {
             if (stopped)
@@ -231,8 +357,13 @@ public sealed class ClrDebugSession : IDisposable
         }
     }
     private CorDebugProcess RequireProcess() => Process ?? throw new InvalidOperationException("No active debug process.");
-    private void RequirePaused() { if (!Paused || StoppedThread == null) throw new InvalidOperationException("Pause the target before inspecting values."); }
-    private CorDebugILFrame Frame(int id) { RequirePaused(); return _frames.GetValueOrDefault(id) ?? throw new ArgumentException("Stack frame expired; request stackTrace again."); }
+    private void RequirePaused() { if (!Paused || StoppedThread == null) throw new InvalidOperationException("Pause the target before inspecting values."); RecoverEvaluation(); }
+    private CorDebugILFrame Frame(int id)
+    {
+        RequirePaused();
+        if (!_frames.ContainsKey(id) || !_frameLocations.TryGetValue(id, out var location)) throw new ArgumentException("Stack frame expired; request stackTrace again.");
+        return ManagedFrames(RequireProcess().GetThread(location.ThreadId)).ElementAtOrDefault(location.Depth) ?? throw new ArgumentException("Stack frame expired; request stackTrace again.");
+    }
     private CorDebugILFrame CurrentFrame() { RequirePaused(); return ManagedFrames(StoppedThread!).FirstOrDefault() ?? throw new InvalidOperationException("No managed frame."); }
     private static IEnumerable<CorDebugILFrame> ManagedFrames(CorDebugThread thread) => thread.Chains.Where(chain => chain.IsManaged).SelectMany(chain => chain.Frames).OfType<CorDebugILFrame>();
     private object StackTrace(JsonElement args)
@@ -241,8 +372,8 @@ public sealed class ClrDebugSession : IDisposable
         var thread = RequireProcess().GetThread(args.Number("threadId", StoppedThread!.Id));
         var all = ManagedFrames(thread).ToArray();
         var selected = all.Skip(args.Number("startFrame")).Take(args.Number("levels") > 0 ? args.Number("levels") : int.MaxValue);
-        var frames = selected.Select(frame => {
-            var id = ++_nextFrame; _frames[id] = frame;
+        var frames = selected.Select((frame, index) => {
+            var id = ++_nextFrame; _frames[id] = frame; _frameLocations[id] = (thread.Id, args.Number("startFrame") + index);
             var token = frame.FunctionToken.Value;
             var symbols = Symbols(frame.Function.Module);
             var point = symbols?.Resolve(token, (uint)frame.IP.pnOffset);
@@ -258,16 +389,20 @@ public sealed class ClrDebugSession : IDisposable
     }
     internal void Stop(CorDebugThread thread, string reason)
     {
-        Paused = true; StoppedThread = thread; _variables.Clear(); _frames.Clear();
-        Emit("stopped", new { reason, threadId = thread.Id, allThreadsStopped = true });
+        Paused = true; StoppedThread = thread; _variables.Clear(); _frames.Clear(); _frameLocations.Clear();
+        if (reason != "exception") LastExceptionInfo = null;
+        Emit("stopped", new { reason, threadId = thread.Id, allThreadsStopped = true, description = LastExceptionInfo?.Description, text = LastExceptionInfo?.ExceptionId });
     }
     private void Resume()
     {
         var process = RequireProcess();
         if (!Paused) throw new InvalidOperationException("Target is already running.");
-        Paused = false; StoppedThread = null; _variables.Clear(); _frames.Clear();
+        RecoverEvaluation();
+        RestoreDebugStates(true);
+        Paused = false; StoppedThread = null; LastExceptionInfo = null; _variables.Clear(); _frames.Clear(); _frameLocations.Clear();
         process.Continue(false);
     }
+
     internal bool ShouldBreak(BreakpointCorDebugManagedCallbackEventArgs args)
     {
         var bp = Breakpoints.FirstOrDefault(b => b.Bound.Any(bound => Equals(bound.Breakpoint.Raw, args.Breakpoint.Raw)));
@@ -282,13 +417,17 @@ public sealed class ClrDebugSession : IDisposable
                 else if (condition.StartsWith('%') && int.TryParse(condition[1..].Trim(), out count) && count > 0) { if (bp.Hits % count != 0) return false; }
                 else {
                     var hit = new InspectedVariable("hits", bp.Hits.ToString(), "int", 0, bp.Hits);
-                    if (_evaluator.Evaluate("hits " + condition, [hit]).Raw is not true) return false;
+                    if (_evaluator.Evaluate("hits " + condition, [hit], true).Raw is not true) return false;
                 }
             }
             if (!string.IsNullOrWhiteSpace(bp.Condition))
             {
-                var frame = ManagedFrames(args.Thread).First();
-                if (_evaluator.Evaluate(bp.Condition, _variables.FrameVariables(frame, Symbols(frame.Function.Module))).Raw is not true) return false;
+                IReadOnlyList<InspectedVariable> Locals()
+                {
+                    var frame = ManagedFrames(args.Thread).First();
+                    return _variables.FrameVariables(frame, Symbols(frame.Function.Module));
+                }
+                if (_evaluator.Evaluate(bp.Condition, Locals, true).Raw is not true) return false;
             }
             return true;
         }
@@ -302,6 +441,7 @@ public sealed class ClrDebugSession : IDisposable
         _stepOrigin = point == null ? null : (point.MethodToken, point.StartLine, point.DocumentPath);
         _stepAttempts = 0; _stepIn = command == "stepIn";
         _stepper?.Deactivate(); _stepper = frame.CreateStepper();
+        if (JustMyCode) { try { _stepper.SetJMC(true); } catch (COMException) { } }
         if (command == "stepOut") { _stepOrigin = null; _stepper.StepOut(); }
         else StepRange(frame);
         Resume();
@@ -310,6 +450,7 @@ public sealed class ClrDebugSession : IDisposable
     {
         var ranges = Symbols(frame.Function.Module)?.GetStepRanges(frame.FunctionToken.Value, (uint)frame.IP.pnOffset) ?? [];
         _stepper!.SetRangeIL(true);
+        if (JustMyCode) { try { _stepper.SetJMC(true); } catch (COMException) { } }
         _stepper.SetUnmappedStopMask(CorDebugUnmappedStop.STOP_NONE);
         if (ranges.Length == 0) _stepper.Step(_stepIn);
         else _stepper.StepRange(_stepIn, ranges.Select(r => new COR_DEBUG_STEP_RANGE { startOffset = (int)r.Start, endOffset = (int)r.End }).ToArray(), ranges.Length);
@@ -343,6 +484,8 @@ public sealed class ClrDebugSession : IDisposable
             {
                 if (!Paused) process.Stop(0);
                 lock (Gate) {
+                    RecoverEvaluation();
+                    RestoreDebugStates(true);
                     foreach (var breakpoint in Breakpoints) foreach (var bp in breakpoint.Bound)
                         try { bp.Breakpoint.Activate(false); } catch (COMException) { }
                     try { _stepper?.Deactivate(); } catch (COMException) { }

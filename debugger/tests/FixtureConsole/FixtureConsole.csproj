@@ -7,6 +7,6 @@
     <PlatformTarget Condition="'$(Configuration)' == 'Release'">AnyCPU</PlatformTarget><Prefer32Bit>false</Prefer32Bit>
     <DebugType>full</DebugType><DebugSymbols>true</DebugSymbols><Optimize>false</Optimize><OutputPath>bin\</OutputPath>
   </PropertyGroup>
-  <ItemGroup><Reference Include="System" /><Compile Include="Program.cs" /><None Include="App.config" /></ItemGroup>
+  <ItemGroup><Reference Include="System" /><Reference Include="System.Data" /><Reference Include="System.Xml" /><Compile Include="Program.cs" /><Compile Include="../PartBFixture.cs"><Link>PartBFixture.cs</Link></Compile><None Include="App.config" /></ItemGroup>
   <Import Project="$(MSBuildBinPath)\Microsoft.CSharp.targets" />
 </Project>

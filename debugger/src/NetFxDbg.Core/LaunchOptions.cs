@@ -31,12 +31,27 @@ public static class LaunchOptions
     public static TargetBitness DetermineBitness(JsonElement args, bool attach)
     {
         if (attach) return PeBitnessInspector.GetProcessBitness(args.Number("processId"));
+        if (TryResolveAttachWrapper(args, out var attachPid, out _)) return PeBitnessInspector.GetProcessBitness(attachPid);
         var program = args.Text("program") ?? throw new ArgumentException("program is required.");
         var argv = args.Strings("args");
         if (IsWrapper(program) && argv.FirstOrDefault() == "run") return ParseBitness(Parse(argv[1..]).GetValueOrDefault("bitness") ?? "x64");
         if (args.Text("bitness") is { } b) return ParseBitness(b);
         var pe = PeBitnessInspector.InspectExecutable(program);
         return pe.IsAnyCpu ? pe.Prefers32Bit ? TargetBitness.X86 : TargetBitness.X64 : pe.Bitness;
+    }
+    public static bool TryResolveAttachWrapper(JsonElement args, out int pid, out string? cwd)
+    {
+        pid = 0; cwd = null;
+        if (!IsWrapper(args.Text("program") ?? "")) return false;
+        var argv = args.Strings("args");
+        if (argv.FirstOrDefault() != "attach") return false;
+        foreach (var arg in argv) SecurityValidator.ValidateArgument(arg, "args");
+        var options = Parse(argv[1..]);
+        if (options.Keys.Except(new[] { "pid", "cwd" }).Any()) throw new ArgumentException("Unknown attach option.");
+        if (!int.TryParse(options.GetValueOrDefault("pid"), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out pid) || pid <= 0)
+            throw new ArgumentException("--pid must be a positive 32-bit process ID.");
+        if (options.TryGetValue("cwd", out var directory)) cwd = SecurityValidator.ExistingDirectory(directory);
+        return true;
     }
     public static DebugLaunch Resolve(JsonElement args)
     {

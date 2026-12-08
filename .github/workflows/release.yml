@@ -74,7 +74,7 @@ jobs:
       - name: Test plugin
         run: cargo test --manifest-path plugin/Cargo.toml
       - name: Build plugin
-        run: openidea-plugin build plugin
+        run: ./plugin/scripts/build.ps1
       - name: Check plugin
         run: openidea-plugin check plugin
       - name: Publish debugger bundle

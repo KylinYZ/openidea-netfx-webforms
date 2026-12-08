@@ -3,7 +3,7 @@ using System.Text;
 
 namespace NetFxDbg.Core;
 
-public enum BuildMode { Safe, Full }
+public enum BuildMode { Safe, Full, Clean, Rebuild }
 public sealed record BuildResult(int ExitCode, string StandardOutput, string StandardError);
 
 public sealed class MsBuildRunner
@@ -15,8 +15,13 @@ public sealed class MsBuildRunner
         if (!Enum.IsDefined(mode)) throw new ArgumentOutOfRangeException(nameof(mode));
         var start = new ProcessStartInfo(SecurityValidator.ValidateMsBuildPath(msBuildPath)) {
             UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true, CreateNoWindow = true };
+        var target = mode switch {
+            BuildMode.Clean => "Clean", BuildMode.Rebuild => "Rebuild",
+            BuildMode.Safe when !projectPath.EndsWith(".sln", StringComparison.OrdinalIgnoreCase) => "ResolveReferences;CoreCompile;CopyFilesToOutputDirectory",
+            _ => "Build"
+        };
         foreach (var argument in new[] { SecurityValidator.ValidateProjectPath(projectPath), "/nologo", $"/p:Configuration={configuration}",
-            mode == BuildMode.Safe ? "/t:ResolveReferences;CoreCompile;CopyFilesToOutputDirectory" : "/t:Build" }) start.ArgumentList.Add(argument);
+            "/p:GenerateFullPaths=true", $"/t:{target}" }) start.ArgumentList.Add(argument);
         using var process = Process.Start(start) ?? throw new InvalidOperationException("Cannot launch MSBuild.");
         using var registration = cancellationToken.Register(() => { try { process.Kill(true); } catch (InvalidOperationException) { } });
         var output = PumpAsync(process.StandardOutput, stdout);

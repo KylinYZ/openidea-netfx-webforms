@@ -7,6 +7,7 @@ namespace FixtureWebForms
     {
         protected void Page_Load(object sender, EventArgs e)
         {
+            if (Request.QueryString["collections"] == "1") { Result.Text = PartBFixture.Run().ToString(); return; }
             string greeting = "Hello";
             int count = 42;
             var item = new CalcItem { Name = "WebForms", Value = count };

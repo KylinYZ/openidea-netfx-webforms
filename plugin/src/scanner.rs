@@ -17,6 +17,7 @@ pub struct WebFormsProject {
     pub has_before_build_transform: bool,
     pub before_build_warning: Option<String>,
     pub assembly_name: Option<String>,
+    pub root_namespace: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -76,7 +77,7 @@ fn absolute(path: &str) -> bool {
     path.starts_with(['/', '\\']) || path.as_bytes().get(1) == Some(&b':')
 }
 
-fn normalize(path: &str) -> String {
+pub(crate) fn normalize(path: &str) -> String {
     let path = path.trim().replace('\\', "/");
     let path = if let Some(rest) = path
         .strip_prefix("//?/UNC/")
@@ -210,16 +211,17 @@ fn property_text(body: &str) -> Option<String> {
 }
 
 #[derive(Debug)]
-struct XmlTag<'a> {
-    name: &'a str,
+pub(crate) struct XmlTag<'a> {
+    pub(crate) name: &'a str,
     attributes: &'a str,
     body: &'a str,
-    closing: bool,
-    empty: bool,
+    pub(crate) closing: bool,
+    pub(crate) empty: bool,
+    pub(crate) offset: usize,
 }
 
 impl XmlTag<'_> {
-    fn attr(&self, key: &str) -> Option<String> {
+    pub(crate) fn attr(&self, key: &str) -> Option<String> {
         let mut input = self.attributes.trim();
         while let Some(end) =
             input.find(|character: char| character.is_whitespace() || character == '=')
@@ -240,7 +242,7 @@ impl XmlTag<'_> {
     }
 }
 
-fn tags(content: &str) -> impl Iterator<Item = XmlTag<'_>> {
+pub(crate) fn tags(content: &str) -> impl Iterator<Item = XmlTag<'_>> {
     let mut rest = content.trim_start_matches('\u{feff}');
     std::iter::from_fn(move || {
         loop {
@@ -273,6 +275,7 @@ fn tags(content: &str) -> impl Iterator<Item = XmlTag<'_>> {
                 body: rest,
                 closing: source.starts_with('/'),
                 empty: source.ends_with('/'),
+                offset: content.len() - start.len() - 1,
             });
         }
     })
@@ -315,6 +318,7 @@ pub fn parse_csproj(
     let mut iis_url = None;
     let mut use_64_bit = None;
     let mut assembly_name = None;
+    let mut root_namespace = None;
     let mut before_build = false;
     let mut transform = false;
     for tag in tags(content) {
@@ -352,6 +356,8 @@ pub fn parse_csproj(
             &mut use_64_bit
         } else if name.eq_ignore_ascii_case("AssemblyName") {
             &mut assembly_name
+        } else if name.eq_ignore_ascii_case("RootNamespace") {
+            &mut root_namespace
         } else {
             continue;
         };
@@ -394,6 +400,7 @@ pub fn parse_csproj(
         before_build_warning: transform
             .then(|| "BeforeBuild can modify Web.config. Use Safe Build to skip this hook.".into()),
         assembly_name,
+        root_namespace,
     })
 }
 

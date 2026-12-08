@@ -59,7 +59,7 @@ function Assert-Bundle {
 function Assert-Version {
     param([string]$Executable)
     $version = & $Executable --version
-    if ($LASTEXITCODE -ne 0 -or "$version".Trim() -ne 'netfxdbg 0.2.0') {
+    if ($LASTEXITCODE -ne 0 -or "$version".Trim() -ne "netfxdbg $packageVersion") {
         throw "Version check failed for ${Executable}: $version"
     }
     Write-Host "  $Executable -> $version"
@@ -69,6 +69,8 @@ if ($env:OS -ne 'Windows_NT') { throw 'This installer requires Windows.' }
 Get-Command dotnet -ErrorAction Stop | Out-Null
 $repoRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
 $project = Join-Path $repoRoot 'debugger/src/NetFxDbg.Cli/NetFxDbg.Cli.csproj'
+$packageVersion = ([xml](Get-Content -LiteralPath $project -Raw)).Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1
+if (-not $packageVersion) { throw 'CLI project Version is missing.' }
 $publishDir = Join-Path $repoRoot 'dist/netfxdbg'
 $nupkgDir = Join-Path $repoRoot 'dist/nupkg'
 $openIdeaBin = Join-Path $env:LOCALAPPDATA 'ai.l0ng.openidea/tools/netfxdbg/bin'
@@ -91,7 +93,7 @@ if (-not $SkipOpenIdeaTools) {
 Write-Host '[3/4] Pack local NuGet Global Tool'
 Reset-TargetDirectory $nupkgDir (Join-Path $repoRoot 'dist/nupkg')
 Invoke-DotNet @('pack', $project, '-c', $Configuration, '-o', $nupkgDir, '--nologo', '-warnaserror')
-$package = Join-Path $nupkgDir 'netfxdbg.0.2.0.nupkg'
+$package = Join-Path $nupkgDir "netfxdbg.$packageVersion.nupkg"
 if (-not (Test-Path -LiteralPath $package -PathType Leaf)) { throw "Missing package: $package" }
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $archive = [IO.Compression.ZipFile]::OpenRead($package)
@@ -111,13 +113,13 @@ if (-not $SkipGlobalTool) {
     if ($tools | Where-Object { $_ -match '^netfxdbg\s' }) {
         Invoke-DotNet @('tool', 'uninstall', '-g', 'netfxdbg')
     }
-    Invoke-DotNet @('tool', 'install', '-g', '--add-source', $nupkgDir, 'netfxdbg', '--version', '0.2.0', '--no-cache')
+    Invoke-DotNet @('tool', 'install', '-g', '--add-source', $nupkgDir, 'netfxdbg', '--version', $packageVersion, '--no-cache')
     $expectedShim = Join-Path $globalBin 'netfxdbg.exe'
     $command = Get-Command netfxdbg -ErrorAction Stop
     if (-not [string]::Equals($command.Source, $expectedShim, [StringComparison]::OrdinalIgnoreCase)) {
         throw "PATH resolves to $($command.Source); expected $expectedShim. Put $globalBin on PATH and remove conflicting aliases/shims."
     }
-    $storeBundle = Join-Path $globalBin '.store/netfxdbg/0.2.0/netfxdbg/0.2.0/tools/net8.0/any'
+    $storeBundle = Join-Path $globalBin ".store/netfxdbg/$packageVersion/netfxdbg/$packageVersion/tools/net8.0/any"
     foreach ($arch in @('x86', 'x64')) {
         if (-not (Test-Path -LiteralPath (Join-Path $storeBundle "engines/$arch/NetFxDbg.Engine.exe") -PathType Leaf)) {
             throw "Installed Global Tool is missing the $arch engine."

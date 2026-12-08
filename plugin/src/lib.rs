@@ -1,5 +1,7 @@
+pub mod diagnostics;
 pub mod project_view;
 pub mod run_config;
+pub mod scaffold;
 pub mod scanner;
 pub mod services;
 pub mod webforms_lang;
@@ -8,12 +10,13 @@ use openidea_plugin::host::{self, Project, Task};
 use openidea_plugin::project_view::{NativeNode, ProjectViewProvider, ProjectionNode};
 use openidea_plugin::syntax::{Fold, Symbol, SyntaxProvider, Token};
 use openidea_plugin::{
-    Context, Error, Event, EventKind, Invocation, NotificationLevel, PickItem, Plugin, RunAnything,
-    RunAnythingItem,
+    Context, Debugger, Error, Event, EventKind, ExecutionConfigurations, FileDialog, FileFilter,
+    Invocation, NotificationLevel, OutputMode, PickItem, Plugin, PluginExecutionConfiguration,
+    PluginLaunchConfiguration, PluginRunConfiguration, RunAnything, RunAnythingItem,
 };
 use scanner::{WorkspaceScan, directory, normalize_windows_path};
 use serde_json::Value;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone)]
 struct LaunchInfo {
@@ -31,6 +34,11 @@ pub struct WebFormsPlugin {
     prepared: BTreeMap<String, LaunchInfo>,
     running: BTreeMap<String, LaunchInfo>,
     selections: BTreeMap<String, String>,
+    published_diagnostics: BTreeMap<String, BTreeSet<String>>,
+    #[cfg(test)]
+    build_wait: Option<fn(&host::Command, Option<&Project>, u32) -> Result<host::Chunk, Error>>,
+    #[cfg(test)]
+    scaffold_write: Option<Box<dyn FnMut(&Project, &str, &str) -> Result<(), Error>>>,
 }
 
 impl WebFormsPlugin {
@@ -161,8 +169,73 @@ impl WebFormsPlugin {
                 host::pick("Select a WebForms project to build", &items)?.ok_or(Error::Cancelled)?
             }
         };
-        run_config::build_project_with_task(project, &scan, &path, mode, Some(&task))
+        run_config::build_project_with_task(self, project, &scan, &path, mode, Some(&task))
     }
+
+    fn open_solution(&mut self, project: Option<&Project>, explicit: Option<String>) -> Result<(), Error> {
+        const TITLE: &str = "Open Visual Studio Solution (.sln)";
+        const BROWSE: &str = "__browse__";
+        let path = if let Some(path) = explicit {
+            path
+        } else {
+            let scan = project.map(|project| self.scan(project, false)).transpose()?.unwrap_or_default();
+            let choice = if scan.solutions.is_empty() {
+                BROWSE.into()
+            } else {
+                let mut items = solution_items(&scan);
+                items.push(PickItem::new(BROWSE, "Browse for .sln file…")
+                    .description("Choose any Visual Studio solution on disk"));
+                host::pick(TITLE, &items)?.ok_or(Error::Cancelled)?
+            };
+            if choice == BROWSE {
+                host::pick_file(TITLE, &FileDialog {
+                    save: false,
+                    name: None,
+                    filters: vec![FileFilter {
+                        name: "Visual Studio Solutions".into(),
+                        extensions: vec!["sln".into()],
+                    }],
+                })?.ok_or(Error::Cancelled)?
+            } else {
+                choice
+            }
+        };
+        if !is_solution(&path) {
+            return Err(Error::Failed("Choose a Visual Studio solution (.sln) file.".into()));
+        }
+        host::open_project(directory(&path), true)
+    }
+
+    fn build_solution(&mut self, project: &Project, explicit: Option<String>) -> Result<(), Error> {
+        let task = host::begin_task("Preparing solution build…", true);
+        let scan = self.scan_with_task(project, false, Some(&task))?;
+        let path = if let Some(path) = explicit {
+            path
+        } else {
+            let items = solution_items(&scan);
+            if items.is_empty() {
+                return Err(Error::NotFound("No Visual Studio solutions in this workspace.".into()));
+            }
+            host::pick("Select a solution to build", &items)?.ok_or(Error::Cancelled)?
+        };
+        run_config::build_project_with_task(self, project, &scan, &path, "full", Some(&task))
+    }
+}
+
+fn is_solution(path: &str) -> bool {
+    path.to_ascii_lowercase().ends_with(".sln")
+}
+
+fn explicit_solution(ctx: &Invocation, arg: Option<&str>) -> Option<String> {
+    command_argument(arg, &["path", "solutionPath"])
+        .filter(|path| is_solution(path))
+        .or_else(|| ctx.selected_paths().into_iter().find(|path| is_solution(path)))
+}
+
+fn solution_items(scan: &WorkspaceScan) -> Vec<PickItem> {
+    scan.solutions.iter().map(|solution| {
+        PickItem::new(&solution.path, &solution.name).description(&solution.path)
+    }).collect()
 }
 
 fn command_argument(arg: Option<&str>, keys: &[&str]) -> Option<String> {
@@ -220,12 +293,15 @@ impl Plugin for WebFormsPlugin {
                 let scan = run_config::scan_and_upsert(self, workspace()?)?;
                 services::post_scan(&scan).ok();
             }
-            "build-safe" | "build-full" => self.build_selection(
+            "build-safe" | "build-full" | "build-clean" | "build-rebuild" => self.build_selection(
                 workspace()?,
                 Some(ctx),
                 arg,
-                if id == "build-safe" { "safe" } else { "full" },
+                id.trim_start_matches("build-"),
             )?,
+            "build-solution" => self.build_solution(workspace()?, explicit_solution(ctx, arg))?,
+            "new-webforms-item" => scaffold::run_new_webforms_item(self, ctx, arg)?,
+            "open-plugin-permissions" => host::open_permissions()?,
             "switch-code-behind" => {
                 let path = command_argument(arg, &["path"])
                     .or_else(|| ctx.editor().map(|editor| editor.path()))
@@ -266,35 +342,7 @@ impl Plugin for WebFormsPlugin {
                 }
             }
             "open-solution-workspace" => {
-                let selected = ctx.selected_paths().into_iter().next();
-                let explicit = command_argument(arg, &["path"])
-                    .or(selected)
-                    .filter(|path| path.to_ascii_lowercase().ends_with(".sln"));
-                let path = if let Some(path) = explicit {
-                    path
-                } else {
-                    let scan = self.scan(workspace()?, false)?;
-                    match scan.solutions.as_slice() {
-                        [] => {
-                            return Err(Error::Failed(
-                                "Select a .sln file to open its directory.".into(),
-                            ));
-                        }
-                        [solution] => solution.path.clone(),
-                        _ => {
-                            let items: Vec<_> = scan
-                                .solutions
-                                .iter()
-                                .map(|solution| {
-                                    PickItem::new(&solution.path, &solution.name)
-                                        .description(&solution.path)
-                                })
-                                .collect();
-                            host::pick("Select a solution", &items)?.ok_or(Error::Cancelled)?
-                        }
-                    }
-                };
-                host::open_project(directory(&path), true)?;
+                self.open_solution(project.as_ref(), explicit_solution(ctx, arg))?;
             }
             "refresh-services" => self.rescan_services(project.as_ref())?,
             "stop-site" => {
@@ -444,6 +492,9 @@ const QUICK_ACTIONS: &[&str] = &[
     "scan",
     "build-safe",
     "build-full",
+    "clean",
+    "rebuild",
+    "build-solution",
     "health",
     "panel",
     "refresh",
@@ -495,9 +546,10 @@ impl RunAnything for WebFormsPlugin {
                     services::post_scan(&scan).ok();
                 }),
             "refresh" => workspace().and_then(|project| self.rescan_services(Some(project))),
-            "build-safe" | "build-full" => workspace().and_then(|project| {
+            "build-safe" | "build-full" | "clean" | "rebuild" => workspace().and_then(|project| {
                 self.build_selection(project, None, None, action.trim_start_matches("build-"))
             }),
+            "build-solution" => workspace().and_then(|project| self.build_solution(project, None)),
             _ => return false,
         };
         if let Err(error) = result {
@@ -507,13 +559,33 @@ impl RunAnything for WebFormsPlugin {
     }
 }
 
+impl ExecutionConfigurations for WebFormsPlugin {
+    fn execution_configurations(&mut self, _root: &str) -> Vec<PluginExecutionConfiguration> {
+        vec![PluginExecutionConfiguration {
+            launch: PluginLaunchConfiguration {
+                config: PluginRunConfiguration {
+                    id: "netfx-attach".into(),
+                    name: "Attach to .NET Framework Process".into(),
+                    program: "netfxdbg".into(),
+                    args: vec!["attach".into()],
+                    ..Default::default()
+                },
+                env: vec![],
+                debugger: Some(Debugger::Launch { language: "webforms".into() }),
+            },
+            output_mode: OutputMode::Pipes,
+        }]
+    }
+}
+
 openidea_plugin::register_plugin!(
     WebFormsPlugin,
     syntax,
     views,
     details,
     project_view,
-    run_anything
+    run_anything,
+    execution_configurations
 );
 
 #[cfg(all(test, not(target_arch = "wasm32")))]

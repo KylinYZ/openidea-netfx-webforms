@@ -1,16 +1,22 @@
 # .NET Framework & WebForms for OpenIDEA
 
-`kylinyz.netfx-webforms` 支持在 Windows 上用 OpenIDEA 插件 API 1.21 开发 .NET Framework 4.5–4.8 ASP.NET Web Forms 应用。
+`kylinyz.netfx-webforms` 0.2.0 支持在 Windows 上用 OpenIDEA 插件 API 1.21 开发 .NET Framework 4.5–4.8 ASP.NET Web Forms 应用。
 
 1. 安装 Visual Studio MSBuild、项目对应的 .NET Framework 引用程序集和 IIS Express。在 [GitHub 仓库](https://github.com/KylinYZ/openidea-netfx-webforms)中运行 `debugger/scripts/install-local.ps1` 或从 [GitHub Releases](https://github.com/KylinYZ/openidea-netfx-webforms/releases) 安装 `netfxdbg`，并确保 OpenIDEA 能从 `PATH` 找到 `netfxdbg`。
-2. 打开 `.sln` 所在目录，在 **WebForms** 面板运行 **Scan Workspace**。用 **Create/Update Run Config** 保存 IIS Express 配置。
+2. 用 **WebForms：打开解决方案（.sln）…** 选择工作区中的解决方案，或使用系统文件选择器从磁盘打开。进入解决方案目录后，在 **WebForms** 面板运行 **Scan Workspace**，再用 **Create/Update Run Config** 保存 IIS Express 配置。
 3. 在运行配置里选择目录和端口，或选择 `applicationhost.config` 和站点。站点路径过期时，核对配置中的物理路径，或切换到目录模式。
-4. 默认使用 **Safe Build**，跳过 `BeforeBuild`。**Full Build** 执行标准构建，可能运行项目的 `Web.config` 转换。编译失败时可在 **WebForms** 输出通道查看详情。
+4. 默认使用 **Safe Build**，跳过 `BeforeBuild`。**Full Build** 执行标准构建，可能运行项目的 `Web.config` 转换。面板还支持清理、重新生成和生成整个解决方案。构建期间可查看 **WebForms** 输出，结束后可从 IDE 诊断定位编译错误和警告。
 
-**Services → IIS Express** 显示已发现的项目、站点和当前运行会话。**WebForms** 项目树将代码隐藏文件、Designer 与配置转换文件归组。按 `Ctrl+Alt+W` 循环打开标记、代码隐藏和 Designer 文件。Run Anything 支持 `webforms scan`、`webforms build-safe`、`webforms health` 等操作。
+**Services → IIS Express** 显示已发现的项目、站点和当前运行会话。**WebForms** 项目树将代码隐藏文件、Designer 与配置转换文件归组。按 `Ctrl+Alt+W` 循环打开标记、代码隐藏和 Designer 文件。Run Anything 支持 `webforms scan`、`webforms build-safe`、`webforms clean`、`webforms rebuild`、`webforms build-solution` 和 `webforms health` 等操作。
 
-进程列表通过 `netfxdbg ps --json` 显示可选 PID；当前 SDK 没有面向插件的按 PID 附加接口。附加入口显示所选 PID 和说明。运行配置的 Debug 入口使用已声明的 `netfxdbg` 适配器。
+在项目树中选择目标目录，运行 **WebForms：新建 WebForms 项…**，可以创建页面（`.aspx`）、用户控件（`.ascx`）或通用处理程序（`.ashx`）。向导生成对应文件并将它们登记到所属 `.csproj` 中，需要授予可选的 `project.write` 权限。
+
+创建过程中写入失败时，解决权限或磁盘问题后，用相同目录、类型和名称再次运行向导。插件通过已有 `storage` 权限保存待完成计划，逐字节核对并复用已生成文件，继续创建缺失文件，并基于最新 `.csproj` 完成登记。已编辑或存在未保存修改的文件会阻止重试，用户可保留修改并选择新名称，或恢复生成内容后继续。当前命令 API 提供单文件原子替换，独占创建和比较后写入仍受 SDK 能力限制，创建时应避免其他进程同时写入这些路径。
+
+在面板进程列表中点击 **附加**，即可用 `netfxdbg` 启动原生 Debug 附加。标有 **需要管理员权限** 的进程需要以管理员身份重启 OpenIDEA 后再附加。若工作区未发现内置附加配置，插件会打开保存的 PID 配置，点击 **Debug** 即可附加。
 
 ## 构建插件
 
-在插件目录运行 `cargo test`，然后运行 `openidea-plugin build` 生成 `dist/plugin.wasm`。运行 `openidea-plugin check` 验证插件，运行 `openidea-plugin pack` 生成 `.oiplugin` 安装包，或运行 `openidea-plugin link` 让 OpenIDEA 直接加载当前插件目录。
+在插件目录运行 `cargo test`，然后运行 `./scripts/build.ps1` 生成 `dist/plugin.wasm`。该入口适用于本机与 Windows CI，通过 `CARGO_ENCODED_RUSTFLAGS` 将 Cargo 缓存和仓库路径分别映射到 `/cargo`、`/workspace`，避免将构建机绝对路径写进 WASM。参数以分隔符传递，支持含空格的路径，已有编译参数在构建后恢复。仓库根目录下的 CI 可运行 `./plugin/scripts/build.ps1`。
+
+运行 `openidea-plugin check` 验证插件，运行 `openidea-plugin pack` 生成 `.oiplugin` 安装包，或运行 `openidea-plugin link` 让 OpenIDEA 直接加载当前插件目录。

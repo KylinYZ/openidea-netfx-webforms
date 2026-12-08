@@ -50,11 +50,16 @@ public static class PeBitnessInspector
     public static TargetBitness GetProcessBitness(int pid)
     {
         const uint QueryLimited = 0x1000; var handle = OpenProcess(QueryLimited, false, pid);
-        if (handle == 0) throw new Win32Exception(Marshal.GetLastWin32Error());
+        if (handle == 0) {
+            var error = Marshal.GetLastWin32Error();
+            if (error == 5) throw AccessDenied(pid);
+            throw new Win32Exception(error);
+        }
         try {
             try { if (IsWow64Process2(handle, out var processMachine, out var nativeMachine)) return processMachine != 0 ? TargetBitness.X86 : nativeMachine == 0x14c ? TargetBitness.X86 : TargetBitness.X64; } catch (EntryPointNotFoundException) { }
             if (IsWow64Process(handle, out var wow64)) return wow64 ? TargetBitness.X86 : (Environment.Is64BitOperatingSystem ? TargetBitness.X64 : TargetBitness.X86); }
         finally { CloseHandle(handle); }
         throw new Win32Exception(Marshal.GetLastWin32Error());
     }
+    public static UnauthorizedAccessException AccessDenied(int pid) => new($"Access denied accessing process {pid}. Run OpenIDEA / netfxdbg as Administrator (UAC elevated) to attach to elevated processes such as w3wp.exe.");
 }

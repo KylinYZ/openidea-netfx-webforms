@@ -11,6 +11,9 @@
     'Launch using': '启动方式',
     'Direct Directory + Port': '直接目录 + 端口',
     'applicationhost.config Site': 'applicationhost.config 站点',
+    'Attach to Process': '附加到进程',
+    'Process ID (PID)': '进程 ID（PID）',
+    'Enter a valid process ID to attach.': '请输入有效的进程 ID。',
     'CLR version': 'CLR 版本',
     'Web project directory': 'Web 项目目录',
     Port: '端口',
@@ -55,12 +58,12 @@
     'Not set': '未设置',
   };
   const defaults = {
-    projectPath: '', webDir: '', launchMode: 'directory', appHostConfig: '', siteName: '',
+    projectPath: '', webDir: '', launchMode: 'directory', attachPid: '', appHostConfig: '', siteName: '',
     port: '', clrVersion: 'v4.0', bitness: 'auto', buildMode: 'safe', configuration: 'Debug',
     msbuildPath: '', openBrowser: 'true', startPath: '/',
   };
   const choices = {
-    launchMode: ['directory', 'applicationhost'], clrVersion: ['v4.0'], bitness: ['auto', 'x86', 'x64'],
+    launchMode: ['directory', 'applicationhost', 'attach'], clrVersion: ['v4.0'], bitness: ['auto', 'x86', 'x64'],
     buildMode: ['safe', 'full', 'none'], configuration: ['Debug', 'Release'], openBrowser: ['true', 'false'],
   };
   const targets = {
@@ -74,6 +77,7 @@
     port: 'Enter a whole number from 1 to 65535.',
     appHostConfig: 'Enter the applicationhost.config path.',
     siteName: 'Select or enter the IIS Express site name.',
+    attachPid: 'Enter a valid process ID to attach.',
   };
 
   const byId = (id) => document.getElementById(id);
@@ -189,15 +193,18 @@
   function render() {
     const project = currentProject();
     const direct = state.launchMode === 'directory';
+    const attach = state.launchMode === 'attach';
     const site = matchingSites().find((item) => sameSiteName(siteName(item), state.siteName));
-    const mismatch = !direct && flag(site?.physicalPathMismatch);
+    const mismatch = state.launchMode === 'applicationhost' && flag(site?.physicalPathMismatch);
     const use64 = project?.use64BitIisExpress;
     const resolved = state.bitness === 'auto' ? flag(use64) ? 'x64' : 'x86' : state.bitness;
 
     byId('connection').textContent = tr(contextStatus);
     byId('connection').hidden = !contextStatus;
+    for (const node of form.querySelectorAll('[data-iis]')) node.hidden = attach;
+    byId('attach-fields').hidden = !attach;
     byId('directory-fields').hidden = !direct;
-    byId('apphost-fields').hidden = direct;
+    byId('apphost-fields').hidden = direct || attach;
     byId('transform-warning').hidden = !flag(project?.hasBeforeBuildTransform);
     byId('stale-warning').hidden = !mismatch;
     byId('stale-path').textContent = text(site?.physicalPath) || tr('Not set');
@@ -208,28 +215,31 @@
     byId('build-target').textContent = tr(targets[state.buildMode]);
 
     const params = { ...Object.fromEntries(Object.entries(state).map(([key, value]) => [key, value.trim()])), resolvedBitness: resolved };
-    const args = ['run', '--bitness', resolved,
+    if (attach) params.buildMode = 'none';
+    const args = attach ? ['attach', '--pid', params.attachPid] : ['run', '--bitness', resolved,
       ...(direct ? ['--path', params.webDir, '--port', params.port] : ['--config', params.appHostConfig, '--site', params.siteName]),
       '--clr', params.clrVersion];
     // Display a program plus argv, quoting values for readability without shell evaluation.
     byId('preview').value = ['netfxdbg', ...args.map((arg) => /^[\w./:\\-]+$/.test(arg) ? arg : JSON.stringify(arg))].join(' ');
 
     errors = {};
-    if (params.buildMode !== 'none' && !params.projectPath) errors.projectPath = tr(required.projectPath);
-    if (direct) {
+    if (attach) {
+      if (!/^\d{1,10}$/.test(params.attachPid) || Number(params.attachPid) < 1 || Number(params.attachPid) > 4294967295) errors.attachPid = tr(required.attachPid);
+    } else if (direct) {
       if (!params.webDir) errors.webDir = tr(required.webDir);
       if (!/^\d{1,5}$/.test(params.port) || Number(params.port) < 1 || Number(params.port) > 65535) errors.port = tr(required.port);
     } else {
       if (!params.appHostConfig) errors.appHostConfig = tr(required.appHostConfig);
       if (!params.siteName) errors.siteName = tr(required.siteName);
     }
+    if (params.buildMode !== 'none' && !params.projectPath) errors.projectPath = tr(required.projectPath);
     for (const key of Object.keys(required)) {
       const error = byId(`${key}-error`);
       error.textContent = errors[key] || '';
       error.hidden = !(errors[key] && edited.has(key));
       controls[key].setAttribute('aria-invalid', String(!error.hidden));
     }
-    return { command: 'netfxdbg', debugAdapter: 'netfxdbg', args, cwd: params.webDir || null, params };
+    return { command: 'netfxdbg', debugAdapter: 'netfxdbg', args, cwd: attach ? null : params.webDir || null, params };
   }
 
   function showError(message) {
@@ -321,7 +331,8 @@
       edited.add(key);
       state[key] = key === 'openBrowser' ? String(control.checked) : control.value;
       if (key === 'projectPath') projectChanged();
-      const committed = key === 'launchMode' ? state.launchMode === 'directory' ? ['webDir', 'port'] : ['appHostConfig', 'siteName'] : [key];
+      const modeFields = { directory: ['webDir', 'port'], applicationhost: ['appHostConfig', 'siteName'], attach: ['attachPid'] };
+      const committed = key === 'launchMode' ? modeFields[state.launchMode] : [key];
       refresh({ patch: true, committed: isText ? [] : committed.filter((field) => edited.has(field)) });
     });
     if (isText && key in required) {
