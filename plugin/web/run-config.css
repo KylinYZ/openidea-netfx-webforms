@@ -1,0 +1,63 @@
+:root {
+  color-scheme: light dark;
+  --surface: var(--openidea-bg, light-dark(#f6f7fa, #191b20));
+  --elevated: var(--openidea-bg-elevated, light-dark(#fff, #22262d));
+  --input: var(--openidea-bg-input, light-dark(#fff, #191b20));
+  --line: var(--openidea-border, light-dark(#d2d8e2, #414956));
+  --ink: var(--openidea-fg, light-dark(#242b37, #dfe5ee));
+  --strong: var(--openidea-fg-strong, light-dark(#131b29, #f3f6fb));
+  --muted: var(--openidea-fg-muted, light-dark(#536174, #aab6c6));
+  --accent: var(--openidea-accent, light-dark(#2459a6, #85b7ff));
+  --focus: var(--openidea-focus-ring, var(--accent));
+  --warning: var(--openidea-warning, light-dark(#895600, #f0be61));
+  --danger: var(--openidea-danger, light-dark(#aa2235, #ff9ba9));
+  --mono: var(--openidea-font-mono, Consolas, monospace);
+  font: var(--openidea-font-size, 13px)/1.5 var(--openidea-font-ui, "Segoe UI", sans-serif);
+  background: var(--surface);
+  color: var(--ink);
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; }
+main { max-width: 900px; margin-inline: auto; padding: 16px clamp(12px, 3vw, 28px) 24px; }
+section { padding: 15px 18px 16px; border: 1px solid var(--line); border-radius: 7px; background: var(--elevated); }
+section + section { margin-block-start: 12px; }
+h2 { margin: 0 0 11px; color: var(--strong); font-size: 1.12rem; font-weight: 650; }
+p { margin: 0; }
+.fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: 10px 14px; }
+.fields + .fields, .notice + .fields { margin-block-start: 10px; }
+.wide, .target { grid-column: 1 / -1; }
+label { display: grid; gap: 4px; min-width: 0; }
+label > span:first-child { color: var(--strong); font-weight: 550; }
+input, select, textarea, button { font: inherit; color: inherit; }
+input:not([type="checkbox"]), select, textarea { width: 100%; min-width: 0; padding: 5px 8px; border: 1px solid var(--line); border-radius: 4px; background: var(--input); }
+input:not([type="checkbox"]), select { min-height: 30px; }
+input::placeholder { color: var(--muted); }
+textarea, input:not([type="checkbox"]), dd, .target { font-family: var(--mono); }
+textarea { resize: vertical; min-height: 3.3em; }
+input[type="checkbox"] { accent-color: var(--accent); margin: 0; }
+.checkbox { display: flex; align-items: center; gap: 8px; }
+button { justify-self: start; padding: 4px 10px; border: 1px solid var(--line); border-radius: 4px; background: var(--elevated); cursor: pointer; }
+button:hover { background: var(--openidea-bg-hover, light-dark(#e7edf7, #303a48)); }
+:where(input, select, textarea, button):focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.notice { margin-block-start: 10px; padding: 8px 11px; border: 1px solid color-mix(in srgb, var(--warning) 45%, var(--line)); border-inline-start: 3px solid var(--warning); border-radius: 4px; background: color-mix(in srgb, var(--warning) 9%, var(--elevated)); overflow-wrap: anywhere; }
+.notice strong { color: var(--warning); }
+.notice dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 3px 9px; margin: 6px 0 9px; }
+dd { margin: 0; }
+dt, .muted { color: var(--muted); }
+#connection { margin-block-end: 9px; }
+.resolution { align-self: end; padding-block-end: 3px; }
+.badge { display: inline-block; padding: 3px 8px; border-radius: 4px; background: color-mix(in srgb, var(--accent) 11%, var(--elevated)); color: var(--strong); font-family: var(--mono); overflow-wrap: anywhere; }
+.target { overflow-wrap: anywhere; }
+.error { color: var(--danger); }
+[aria-invalid="true"] { border-color: var(--danger) !important; }
+dialog { max-width: min(440px, calc(100% - 24px)); padding: 16px; border: 1px solid var(--line); border-radius: 7px; color: var(--ink); background: var(--elevated); }
+dialog::backdrop { background: rgb(0 0 0 / 40%); }
+dialog p { margin-block-end: 12px; overflow-wrap: anywhere; white-space: pre-wrap; }
+
+@media (max-width: 475px) {
+  section { padding-inline: 11px; }
+  .fields, .notice dl { grid-template-columns: minmax(0, 1fr); }
+  .notice dd + dt { margin-block-start: 4px; }
+}

@@ -1,0 +1,86 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: pwsh
+
+jobs:
+  debugger:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            8.0.x
+            10.0.x
+      - name: Ensure x86 & x64 .NET 8 runtimes
+        run: ./debugger/scripts/ensure-ci-prerequisites.ps1 -Component Runtime
+      - name: Ensure IIS Express (x86 & x64)
+        run: ./debugger/scripts/ensure-ci-prerequisites.ps1 -Component IisExpress
+      - name: Ensure .NET Framework 4.5 & 4.8 reference assemblies
+        run: ./debugger/scripts/ensure-ci-prerequisites.ps1 -Component ReferenceAssemblies
+      - name: Build debugger
+        run: dotnet build debugger/NetFxDbg.slnx --nologo -warnaserror
+      - name: Test debugger
+        run: dotnet test debugger/NetFxDbg.slnx --no-build --verbosity normal
+      - name: Verify no leftover IIS Express
+        if: always()
+        run: |
+          $processes = @(Get-Process iisexpress -ErrorAction SilentlyContinue)
+          if ($processes.Count -gt 0) {
+            $processes | Format-Table Id, ProcessName, Path
+            throw 'IIS Express processes remain after debugger tests.'
+          }
+
+  plugin:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-wasip2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Cache openidea-plugin
+        uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/openidea-plugin.exe
+          key: openidea-plugin-v0.1.58-${{ runner.os }}
+      - name: Cache Cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            plugin/target
+          key: cargo-plugin-${{ runner.os }}-${{ hashFiles('plugin/Cargo.lock') }}
+          restore-keys: |
+            cargo-plugin-${{ runner.os }}-
+      - name: Install openidea-plugin
+        run: |
+          if (-not (Test-Path -LiteralPath "$env:USERPROFILE/.cargo/bin/openidea-plugin.exe")) {
+            cargo install --locked --git https://github.com/l0ng-ai/openidea --tag v0.1.58 ide-host --bin openidea-plugin
+            if ($LASTEXITCODE -ne 0) { throw 'openidea-plugin installation failed.' }
+          }
+      - name: Check run configuration JavaScript
+        run: node --check plugin/web/run-config.js
+      - name: Check panel JavaScript
+        run: node --check plugin/web/panel.js
+      - name: Test plugin
+        run: cargo test --manifest-path plugin/Cargo.toml
+      - name: Build plugin
+        run: openidea-plugin build plugin
+      - name: Check plugin
+        run: openidea-plugin check plugin

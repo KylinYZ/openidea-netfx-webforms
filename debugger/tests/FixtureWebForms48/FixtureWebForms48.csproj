@@ -1,0 +1,19 @@
+<Project ToolsVersion="Current" DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <PropertyGroup>
+    <Configuration Condition="'$(Configuration)' == ''">Debug</Configuration>
+    <VisualStudioVersion Condition="'$(VisualStudioVersion)' == '' and Exists('$(MSBuildExtensionsPath32)\Microsoft\VisualStudio\v18.0\WebApplications\Microsoft.WebApplication.targets')">18.0</VisualStudioVersion>
+    <VisualStudioVersion Condition="'$(VisualStudioVersion)' == '' and Exists('$(MSBuildExtensionsPath32)\Microsoft\VisualStudio\v17.0\WebApplications\Microsoft.WebApplication.targets')">17.0</VisualStudioVersion>
+    <VisualStudioVersion Condition="'$(VisualStudioVersion)' == ''">17.0</VisualStudioVersion>
+    <VSToolsPath Condition="'$(VSToolsPath)' == ''">$(MSBuildExtensionsPath32)\Microsoft\VisualStudio\v$(VisualStudioVersion)</VSToolsPath>
+    <ProjectGuid>{37C2FF14-286C-4B20-B1F6-9136A0C44048}</ProjectGuid>
+    <ProjectTypeGuids>{349c5851-65df-11da-9384-00065b846f21};{fae04ec0-301f-11d3-bf4b-00c04f79efbc}</ProjectTypeGuids>
+    <TargetFrameworkVersion>v4.8</TargetFrameworkVersion><OutputType>Library</OutputType>
+    <AssemblyName>FixtureWebForms48</AssemblyName><RootNamespace>FixtureWebForms</RootNamespace>
+    <DebugType>full</DebugType><DebugSymbols>true</DebugSymbols><Optimize>false</Optimize><OutputPath>bin\</OutputPath>
+    <UseIISExpress>true</UseIISExpress><Use64BitIISExpress>true</Use64BitIISExpress>
+  </PropertyGroup>
+  <ItemGroup><Reference Include="System" /><Reference Include="System.Web" /></ItemGroup>
+  <ItemGroup><Compile Include="Default.aspx.cs" /><Compile Include="Default.aspx.designer.cs" /><Compile Include="CalcService.cs" /><Content Include="Default.aspx" /><Content Include="Web.config" /></ItemGroup>
+  <Import Project="$(MSBuildBinPath)\Microsoft.CSharp.targets" />
+  <Import Project="$(VSToolsPath)\WebApplications\Microsoft.WebApplication.targets" />
+</Project>

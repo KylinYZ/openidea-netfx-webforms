@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>WebForms</title>
+  <link rel="stylesheet" href="./panel.css">
+  <script src="./panel.js" defer></script>
+</head>
+<body>
+  <main>
+    <div class="toolbar" role="group" aria-label="Workspace actions" data-label="Workspace actions">
+      <button type="button" class="primary" data-action="scan-workspace" data-text="Scan Workspace">Scan Workspace</button>
+      <button type="button" data-action="health-check" data-text="Run Health Check">Run Health Check</button>
+    </div>
+    <p id="status" role="status" class="status" hidden></p>
+
+    <section aria-labelledby="projects-heading">
+      <header><h2 id="projects-heading" data-text="WebForms Projects">WebForms Projects</h2><span id="projects-count" class="count" aria-hidden="true"></span></header>
+      <div id="projects"></div>
+    </section>
+    <section aria-labelledby="sites-heading">
+      <header><h2 id="sites-heading" data-text="IIS Express Sites">IIS Express Sites</h2><span id="sites-count" class="count" aria-hidden="true"></span></header>
+      <div id="sites"></div>
+    </section>
+    <section aria-labelledby="processes-heading">
+      <header>
+        <h2 id="processes-heading" data-text="Running Processes (Attach)">Running Processes (Attach)</h2>
+        <button type="button" data-action="refresh-ps" data-text="Refresh">Refresh</button>
+      </header>
+      <div id="processes"></div>
+    </section>
+    <section aria-labelledby="health-heading">
+      <header><h2 id="health-heading" data-text="Environment Health">Environment Health</h2></header>
+      <div id="health"></div>
+    </section>
+  </main>
+  <dialog id="error-dialog" aria-labelledby="error-heading" aria-describedby="error-message">
+    <form method="dialog">
+      <h2 id="error-heading" data-text="WebForms action failed">WebForms action failed</h2>
+      <p id="error-message"></p>
+      <button autofocus data-text="OK">OK</button>
+    </form>
+  </dialog>
+</body>
+</html>

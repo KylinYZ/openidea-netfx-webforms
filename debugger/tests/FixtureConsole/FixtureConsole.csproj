@@ -1,0 +1,12 @@
+<Project ToolsVersion="Current" DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <PropertyGroup>
+    <Configuration Condition="'$(Configuration)' == ''">Debug</Configuration>
+    <TargetFrameworkVersion>v4.8</TargetFrameworkVersion>
+    <OutputType>Exe</OutputType><AssemblyName>FixtureConsole</AssemblyName>
+    <PlatformTarget Condition="'$(Configuration)' == 'Debug'">x86</PlatformTarget>
+    <PlatformTarget Condition="'$(Configuration)' == 'Release'">AnyCPU</PlatformTarget><Prefer32Bit>false</Prefer32Bit>
+    <DebugType>full</DebugType><DebugSymbols>true</DebugSymbols><Optimize>false</Optimize><OutputPath>bin\</OutputPath>
+  </PropertyGroup>
+  <ItemGroup><Reference Include="System" /><Compile Include="Program.cs" /><None Include="App.config" /></ItemGroup>
+  <Import Project="$(MSBuildBinPath)\Microsoft.CSharp.targets" />
+</Project>

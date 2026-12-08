@@ -1,0 +1,6 @@
+<Solution>
+  <Project Path="src/NetFxDbg.Core/NetFxDbg.Core.csproj" />
+  <Project Path="src/NetFxDbg.Engine/NetFxDbg.Engine.csproj" />
+  <Project Path="src/NetFxDbg.Cli/NetFxDbg.Cli.csproj" />
+  <Project Path="tests/NetFxDbg.Tests/NetFxDbg.Tests.csproj" />
+</Solution>

@@ -1,0 +1,73 @@
+{
+  "properties": {
+    "defaultBuildMode": {
+      "type": "string",
+      "title": "Default Build Mode",
+      "description": "Choose how new IIS Express configurations build the project before launch.",
+      "group": "Build",
+      "enum": ["safe", "full", "none"],
+      "default": "safe",
+      "presentation": "segmented",
+      "enumOptions": [
+        { "value": "safe", "label": "Safe Build", "description": "Resolve references, compile, and copy outputs while skipping BeforeBuild." },
+        { "value": "full", "label": "Full Build", "description": "Run the standard MSBuild Build target, including BeforeBuild hooks." },
+        { "value": "none", "label": "Skip Build", "description": "Launch IIS Express using the existing build output." }
+      ]
+    },
+    "defaultConfiguration": {
+      "type": "string",
+      "title": "Default Build Configuration",
+      "description": "Select the MSBuild configuration for new launch profiles.",
+      "group": "Build",
+      "enum": ["Debug", "Release"],
+      "default": "Debug",
+      "presentation": "segmented",
+      "enumOptions": [
+        { "value": "Debug", "label": "Debug" },
+        { "value": "Release", "label": "Release" }
+      ]
+    },
+    "defaultBitness": {
+      "type": "string",
+      "title": "Default IIS Express Bitness",
+      "description": "Select the IIS Express architecture for new launch profiles.",
+      "group": "IIS Express",
+      "enum": ["auto", "x86", "x64"],
+      "default": "auto",
+      "presentation": "segmented",
+      "enumOptions": [
+        { "value": "auto", "label": "Auto" },
+        { "value": "x86", "label": "x86" },
+        { "value": "x64", "label": "x64" }
+      ]
+    },
+    "msbuildPathOverride": {
+      "type": "string",
+      "title": "MSBuild Executable Override",
+      "description": "Enter the path to Visual Studio MSBuild.exe, or leave it empty to detect an installation.",
+      "group": "Tool Paths",
+      "default": ""
+    },
+    "autoOpenBrowser": {
+      "type": "boolean",
+      "title": "Open Browser After Launch",
+      "description": "Open the configured start page when the site is ready.",
+      "group": "IIS Express",
+      "default": true
+    },
+    "warnOnBeforeBuildTransform": {
+      "type": "boolean",
+      "title": "Warn About BeforeBuild Transforms",
+      "description": "Show a warning when a BeforeBuild hook can transform Web.config.",
+      "group": "Build",
+      "default": true
+    },
+    "enableProjectViewNesting": {
+      "type": "boolean",
+      "title": "Nest Web Forms Files",
+      "description": "Group code-behind, designer, and configuration transform files under their parent files in the WebForms project pane.",
+      "group": "Project View",
+      "default": true
+    }
+  }
+}

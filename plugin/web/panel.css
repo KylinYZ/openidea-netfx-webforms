@@ -1,0 +1,56 @@
+:root {
+  color-scheme: light dark;
+  --surface: var(--openidea-bg, light-dark(#f6f7fa, #191b20));
+  --elevated: var(--openidea-bg-elevated, light-dark(#fff, #22262d));
+  --line: var(--openidea-border, light-dark(#d2d8e2, #414956));
+  --ink: var(--openidea-fg, light-dark(#242b37, #dfe5ee));
+  --strong: var(--openidea-fg-strong, light-dark(#131b29, #f3f6fb));
+  --muted: var(--openidea-fg-muted, light-dark(#536174, #aab6c6));
+  --accent: var(--openidea-accent, light-dark(#2459a6, #85b7ff));
+  --focus: var(--openidea-focus-ring, var(--accent));
+  --warning: var(--openidea-warning, light-dark(#895600, #f0be61));
+  --success: var(--openidea-success, light-dark(#20603c, #83d9a6));
+  --info: var(--openidea-info, light-dark(#2459a6, #85b7ff));
+  --mono: var(--openidea-font-mono, Consolas, monospace);
+  font: var(--openidea-font-size, 13px)/1.5 var(--openidea-font-ui, "Segoe UI", sans-serif);
+  background: var(--surface);
+  color: var(--ink);
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; }
+main { padding: 0 10px 14px; }
+h2, h3, p, ul { margin: 0; }
+h2 { color: var(--strong); font-size: 1.04rem; font-weight: 650; }
+h3 { color: var(--strong); font-size: 1em; font-weight: 650; }
+ul { padding: 0; list-style: none; }
+section { padding-block: 12px; border-bottom: 1px solid var(--line); }
+section:last-child { border-bottom: 0; }
+header { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-block-end: 7px; }
+.toolbar { position: sticky; z-index: 1; top: 0; display: flex; flex-wrap: wrap; gap: 6px; padding-block: 10px; border-bottom: 1px solid var(--line); background: var(--surface); }
+.count { color: var(--muted); font: .9em var(--mono); }
+.status { margin-block: 8px 0; color: var(--info); overflow-wrap: anywhere; }
+.status[data-state="success"] { color: var(--success); }
+.status[data-state="error"] { color: var(--warning); }
+.entry { padding: 8px 9px; border: 1px solid var(--line); border-radius: 5px; background: var(--elevated); overflow-wrap: anywhere; }
+.entry + .entry { margin-block-start: 6px; }
+.line, .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; }
+.actions { margin-block-start: 6px; }
+.meta { margin-block-start: 3px; color: var(--muted); font: .92em/1.5 var(--mono); overflow-wrap: anywhere; }
+.empty { color: var(--muted); overflow-wrap: anywhere; }
+.badge { display: inline-block; padding-inline: 5px; border-radius: 3px; color: var(--strong); background: var(--openidea-bg-selected, color-mix(in srgb, var(--accent) 13%, var(--elevated))); font: .9em/1.6 var(--mono); }
+.badge.warning { color: var(--warning); background: color-mix(in srgb, var(--warning) 13%, var(--elevated)); font-family: inherit; }
+button { min-height: 26px; max-width: 100%; padding: 3px 7px; border: 1px solid var(--line); border-radius: 4px; color: inherit; background: var(--elevated); font: inherit; text-align: start; overflow-wrap: anywhere; cursor: pointer; }
+button:hover:not([aria-disabled="true"]) { background: var(--openidea-bg-hover, light-dark(#e7edf7, #303a48)); }
+.primary { border-color: transparent; background: var(--accent); color: var(--openidea-fg-on-accent, light-dark(#fff, #161e2e)); }
+.primary:hover:not([aria-disabled="true"]) { background: color-mix(in srgb, var(--accent) 86%, var(--strong)); }
+button[aria-disabled="true"] { opacity: .55; cursor: default; }
+button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.health-list { margin: 0; }
+.health-list dt { margin-block-start: 5px; font-weight: 600; }
+.health-list dd { margin-block-start: 2px; margin-inline-start: 0; color: var(--muted); overflow-wrap: anywhere; }
+.health-list li + li { margin-block-start: 3px; }
+dialog { max-width: min(420px, calc(100% - 20px)); padding: 12px; border: 1px solid var(--line); border-radius: 6px; color: var(--ink); background: var(--elevated); }
+dialog::backdrop { background: rgb(0 0 0 / 40%); }
+dialog p { margin: 8px 0; overflow-wrap: anywhere; white-space: pre-wrap; }

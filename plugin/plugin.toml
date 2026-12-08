@@ -1,0 +1,238 @@
+id = "kylinyz.netfx-webforms"
+name = ".NET Framework & WebForms"
+version = "0.1.0"
+description = "Develop, build, run, and debug .NET Framework 4.5–4.8 ASP.NET Web Forms projects in OpenIDEA with VS MSBuild, IIS Express (x86/x64), and netfxdbg."
+authors = ["kylinyz"]
+homepage = "https://github.com/KylinYZ/openidea-netfx-webforms"
+license = "MIT"
+categories = ["frameworks", "languages", "tools"]
+icon = "icons/webforms.svg"
+icon-dark = "icons/webforms_dark.svg"
+engines.openidea = "^1.21"
+wasm = "dist/plugin.wasm"
+activation = [
+    "on-language:webforms",
+    "on-language:csharp",
+    "on-file:**/*.csproj",
+    "on-file:**/*.sln",
+    "on-view:webforms-panel",
+    "on-view:iis-express-services",
+    "on-event:run-started",
+    "on-event:run-exited",
+    "on-event:files-changed",
+    "on-event:project-closed",
+]
+
+[capabilities]
+required = ["project.read", "storage", "events", "process:netfxdbg"]
+optional = ["editor.read", "net:127.0.0.1", "net:localhost"]
+
+[capabilities.reasons]
+"project.read" = "Read solutions, Web Forms project files, and IIS Express site configuration in the workspace."
+storage = "Store Web Forms preferences, tool path overrides, and recently selected sites."
+events = "Keep the project and service lists in sync with workspace and run events."
+"process:netfxdbg" = "Use netfxdbg to discover tools, build projects, run IIS Express, and debug .NET Framework applications."
+"editor.read" = "Read the active editor context to switch between markup, code-behind, and designer files."
+"net:127.0.0.1" = "Check port availability and site readiness on the IPv4 loopback address."
+"net:localhost" = "Check site readiness when an IIS Express binding uses localhost."
+
+[[contributes.languages]]
+path = "languages/webforms.toml"
+
+[[contributes.fileIcons]]
+id = "webforms-files"
+patterns = ["*.aspx", "*.ascx", "*.master", "*.ashx", "*.asmx", "*.axd"]
+icon = "icons/webforms.svg"
+iconDark = "icons/webforms_dark.svg"
+
+[[contributes.runConfigTypes]]
+id = "iis-express"
+label = "ASP.NET Web Forms (IIS Express)"
+description = "Build with VS MSBuild and run or debug an ASP.NET Web Forms application on IIS Express (x86/x64) via netfxdbg."
+group = "Servers"
+icon = "icons/iis-express.svg"
+iconDark = "icons/iis-express_dark.svg"
+web = "web/run-config.html"
+layout = "full"
+command = "netfxdbg"
+debugAdapter = "netfxdbg"
+ownsWorkingDirectory = true
+ownsEnvironment = true
+ownsBeforeLaunch = true
+prepareCommand = "prepare-run-config"
+defaults = { launchMode = "directory", bitness = "auto", buildMode = "safe", configuration = "Debug", clrVersion = "v4.0", openBrowser = "true", startPath = "/" }
+
+[[contributes.views]]
+id = "webforms-panel"
+title = "WebForms"
+icon = "icons/webforms.svg"
+location = "right"
+web = "web/panel.html"
+
+[[contributes.views]]
+id = "iis-express-services"
+title = "IIS Express"
+icon = "icons/iis-express.svg"
+location = "services"
+
+[[contributes.projectViewPanes]]
+id = "webforms-nested"
+title = "WebForms"
+weight = 20
+
+[[contributes.statusBar]]
+id = "webforms-status"
+text = "WebForms"
+icon = "icons/webforms.svg"
+iconDark = "icons/webforms_dark.svg"
+tooltip = ".NET Framework & WebForms (IIS Express)"
+command = "open-panel"
+align = "right"
+priority = 40
+
+[contributes.settings]
+schema = "settings.schema.json"
+title = ".NET Framework & WebForms"
+
+[[contributes.commands]]
+id = "prepare-run-config"
+title = "Prepare IIS Express Launch"
+category = "WebForms"
+
+[[contributes.commands]]
+id = "scan-and-add-configs"
+title = "WebForms: Scan & Add IIS Express Configurations"
+category = "WebForms"
+
+[[contributes.commands]]
+id = "build-safe"
+title = "WebForms: Build Current Web Project (Safe)"
+category = "WebForms"
+
+[[contributes.commands]]
+id = "build-full"
+title = "WebForms: Build Current Web Project (Full)"
+category = "WebForms"
+
+[[contributes.commands]]
+id = "switch-code-behind"
+title = "WebForms: Switch Markup / Code-Behind / Designer"
+category = "WebForms"
+when = "editorFocus"
+
+[[contributes.commands]]
+id = "attach-process"
+title = "WebForms: Attach to IIS Express / w3wp.exe"
+category = "WebForms"
+
+[[contributes.commands]]
+id = "health-check"
+title = "WebForms: Environment & Roslyn Health Check"
+category = "WebForms"
+
+[[contributes.commands]]
+id = "open-panel"
+title = "WebForms: Show WebForms Panel"
+category = "WebForms"
+
+[[contributes.commands]]
+id = "open-console-url"
+title = "WebForms: Open Local Site URL"
+category = "WebForms"
+
+[[contributes.commands]]
+id = "open-solution-workspace"
+title = "WebForms: Open Solution Directory"
+category = "WebForms"
+
+[[contributes.commands]]
+id = "refresh-services"
+title = "WebForms: Refresh IIS Express Services"
+category = "WebForms"
+
+[[contributes.commands]]
+id = "stop-site"
+title = "WebForms: Stop Selected IIS Express Site"
+category = "WebForms"
+
+[[contributes.menus]]
+menu = "projectView.context"
+command = "build-safe"
+submenu = ".NET WebForms"
+when = "(resourceExtname == .csproj || resourceExtname == .sln || resourceFilename == Web.config) && !resourceIsDir"
+
+[[contributes.menus]]
+menu = "projectView.context"
+command = "build-full"
+submenu = ".NET WebForms"
+when = "(resourceExtname == .csproj || resourceExtname == .sln || resourceFilename == Web.config) && !resourceIsDir"
+
+[[contributes.menus]]
+menu = "projectView.context"
+command = "scan-and-add-configs"
+submenu = ".NET WebForms"
+when = "(resourceExtname == .csproj || resourceExtname == .sln || resourceFilename == Web.config) && !resourceIsDir"
+
+[[contributes.menus]]
+menu = "projectView.context"
+command = "open-solution-workspace"
+submenu = ".NET WebForms"
+when = "resourceExtname == .sln && !resourceIsDir"
+
+[[contributes.menus]]
+menu = "editor.context"
+command = "switch-code-behind"
+when = "editorLang == webforms || editorLang == csharp"
+
+[[contributes.menus]]
+menu = "tools"
+command = "scan-and-add-configs"
+
+[[contributes.menus]]
+menu = "tools"
+command = "build-safe"
+
+[[contributes.menus]]
+menu = "tools"
+command = "attach-process"
+
+[[contributes.menus]]
+menu = "tools"
+command = "health-check"
+
+[[contributes.menus]]
+menu = "tools"
+command = "open-solution-workspace"
+
+[[contributes.menus]]
+menu = "viewItem.context"
+view = "iis-express-services"
+command = "build-safe"
+when = "viewItemKind == project"
+
+[[contributes.menus]]
+menu = "viewItem.context"
+view = "iis-express-services"
+command = "build-full"
+when = "viewItemKind == project"
+
+[[contributes.menus]]
+menu = "viewItem.context"
+view = "iis-express-services"
+command = "open-console-url"
+when = "viewItemKind == site || viewItemKind == running"
+
+[[contributes.menus]]
+menu = "viewItem.context"
+view = "iis-express-services"
+command = "stop-site"
+when = "viewItemKind == running"
+
+[[contributes.keymaps]]
+command = "switch-code-behind"
+key = "Ctrl+Alt+W"
+mac = "Meta+Alt+W"
+
+[[contributes.runAnything]]
+prefix = "webforms"
+title = ".NET Framework & WebForms"

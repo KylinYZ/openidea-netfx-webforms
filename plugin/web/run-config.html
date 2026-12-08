@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>IIS Express Run Configuration</title>
+  <link rel="stylesheet" href="./run-config.css">
+  <script src="./run-config.js" defer></script>
+</head>
+<body>
+  <main>
+    <p id="connection" class="muted" role="status" hidden></p>
+    <form id="config" novalidate>
+      <section aria-labelledby="project-heading">
+        <h2 id="project-heading" data-text="Web Project (.csproj)">Web Project (.csproj)</h2>
+        <div class="fields">
+          <label><span data-text="Discovered projects">Discovered projects</span><select id="project-choice"></select></label>
+          <label><span data-text="Project file path">Project file path</span><input id="projectPath" type="text" maxlength="4096" aria-describedby="projectPath-error" spellcheck="false" required><span id="projectPath-error" class="error" hidden></span></label>
+        </div>
+        <p id="transform-warning" class="notice" data-text="This project's BeforeBuild hook can transform Web.config. Use Safe Build to skip the hook." hidden></p>
+      </section>
+
+      <section aria-labelledby="launch-heading">
+        <h2 id="launch-heading" data-text="Launch Mode">Launch Mode</h2>
+        <div class="fields">
+          <label><span data-text="Launch using">Launch using</span>
+            <select id="launchMode">
+              <option value="directory" data-text="Direct Directory + Port">Direct Directory + Port</option>
+              <option value="applicationhost" data-text="applicationhost.config Site">applicationhost.config Site</option>
+            </select>
+          </label>
+          <label><span data-text="CLR version">CLR version</span><select id="clrVersion"><option value="v4.0">v4.0</option></select></label>
+        </div>
+        <div id="directory-fields" class="fields">
+          <label><span data-text="Web project directory">Web project directory</span><input id="webDir" type="text" maxlength="4096" aria-describedby="webDir-error" spellcheck="false" required><span id="webDir-error" class="error" hidden></span></label>
+          <label><span data-text="Port">Port</span><input id="port" type="text" inputmode="numeric" maxlength="5" aria-describedby="port-error" required><span id="port-error" class="error" hidden></span></label>
+        </div>
+        <div id="apphost-fields" class="fields" hidden>
+          <label><span data-text="applicationhost.config path">applicationhost.config path</span><input id="appHostConfig" type="text" list="config-paths" maxlength="4096" aria-describedby="appHostConfig-error" spellcheck="false" required><datalist id="config-paths"></datalist><span id="appHostConfig-error" class="error" hidden></span></label>
+          <label><span data-text="Discovered sites">Discovered sites</span><select id="site-choice"></select></label>
+          <label><span data-text="Site name">Site name</span><input id="siteName" type="text" maxlength="4096" aria-describedby="siteName-error" spellcheck="false" required><span id="siteName-error" class="error" hidden></span></label>
+        </div>
+        <aside id="stale-warning" class="notice" aria-labelledby="stale-title" hidden>
+          <strong id="stale-title" data-text="This site points to a different directory.">This site points to a different directory.</strong>
+          <dl>
+            <dt data-text="Configured physical path">Configured physical path</dt><dd id="stale-path"></dd>
+            <dt data-text="Current project directory">Current project directory</dt><dd id="current-path"></dd>
+          </dl>
+          <button id="switch-directory" type="button" data-text="Switch to Directory + Port Mode">Switch to Directory + Port Mode</button>
+        </aside>
+        <div class="fields">
+          <label><span data-text="IIS Express Bitness">IIS Express Bitness</span>
+            <select id="bitness" aria-describedby="bitness-hint">
+              <option value="auto" data-text="Auto">Auto</option>
+              <option value="x86">x86</option>
+              <option value="x64">x64</option>
+            </select>
+          </label>
+          <p class="resolution"><output id="bitness-hint" class="badge" for="bitness project-choice" aria-live="polite"></output></p>
+        </div>
+      </section>
+
+      <section aria-labelledby="build-heading">
+        <h2 id="build-heading" data-text="Before Launch Build">Before Launch Build</h2>
+        <div class="fields">
+          <label><span data-text="Build mode">Build mode</span>
+            <select id="buildMode" aria-describedby="build-target">
+              <option value="safe" data-text="Safe Build (Recommended)">Safe Build (Recommended)</option>
+              <option value="full" data-text="Full Build">Full Build</option>
+              <option value="none" data-text="Skip Build">Skip Build</option>
+            </select>
+          </label>
+          <label><span data-text="Build configuration">Build configuration</span><select id="configuration"><option>Debug</option><option>Release</option></select></label>
+          <p id="build-target" class="muted target" aria-live="polite"></p>
+          <label class="wide"><span data-text="MSBuild path override">MSBuild path override</span><input id="msbuildPath" type="text" list="msbuild-paths" maxlength="4096" spellcheck="false" placeholder="Detect Visual Studio MSBuild" data-placeholder="Detect Visual Studio MSBuild"><datalist id="msbuild-paths"></datalist></label>
+        </div>
+      </section>
+
+      <section aria-labelledby="startup-heading">
+        <h2 id="startup-heading" data-text="Browser & Startup">Browser &amp; Startup</h2>
+        <div class="fields">
+          <label class="checkbox wide"><input id="openBrowser" type="checkbox" checked><span data-text="Open browser after launch">Open browser after launch</span></label>
+          <label class="wide"><span data-text="Start URL or relative path">Start URL or relative path</span><input id="startPath" type="text" maxlength="4096" placeholder="/Default.aspx" spellcheck="false"></label>
+          <label class="wide"><span data-text="netfxdbg launch arguments">netfxdbg launch arguments</span><textarea id="preview" readonly rows="3" spellcheck="false"></textarea></label>
+        </div>
+      </section>
+    </form>
+  </main>
+  <dialog id="error-dialog" aria-labelledby="error-heading" aria-describedby="error-message">
+    <form method="dialog">
+      <h2 id="error-heading" data-text="Check the launch configuration">Check the launch configuration</h2>
+      <p id="error-message"></p>
+      <button autofocus data-text="OK">OK</button>
+    </form>
+  </dialog>
+</body>
+</html>

@@ -1,0 +1,136 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+defaults:
+  run:
+    shell: pwsh
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            8.0.x
+            10.0.x
+      - name: Ensure x86 & x64 .NET 8 runtimes
+        run: ./debugger/scripts/ensure-ci-prerequisites.ps1 -Component Runtime
+      - name: Ensure IIS Express (x86 & x64)
+        run: ./debugger/scripts/ensure-ci-prerequisites.ps1 -Component IisExpress
+      - name: Ensure .NET Framework 4.5 & 4.8 reference assemblies
+        run: ./debugger/scripts/ensure-ci-prerequisites.ps1 -Component ReferenceAssemblies
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-wasip2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Cache openidea-plugin
+        uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/openidea-plugin.exe
+          key: openidea-plugin-v0.1.58-${{ runner.os }}
+      - name: Cache Cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            plugin/target
+          key: cargo-plugin-${{ runner.os }}-${{ hashFiles('plugin/Cargo.lock') }}
+          restore-keys: |
+            cargo-plugin-${{ runner.os }}-
+      - name: Install openidea-plugin
+        run: |
+          if (-not (Test-Path -LiteralPath "$env:USERPROFILE/.cargo/bin/openidea-plugin.exe")) {
+            cargo install --locked --git https://github.com/l0ng-ai/openidea --tag v0.1.58 ide-host --bin openidea-plugin
+            if ($LASTEXITCODE -ne 0) { throw 'openidea-plugin installation failed.' }
+          }
+      - name: Build debugger
+        run: dotnet build debugger/NetFxDbg.slnx --nologo -warnaserror
+      - name: Test debugger
+        run: dotnet test debugger/NetFxDbg.slnx --no-build --verbosity normal
+      - name: Verify no leftover IIS Express
+        if: always()
+        run: |
+          $processes = @(Get-Process iisexpress -ErrorAction SilentlyContinue)
+          if ($processes.Count -gt 0) {
+            $processes | Format-Table Id, ProcessName, Path
+            throw 'IIS Express processes remain after debugger tests.'
+          }
+      - name: Check run configuration JavaScript
+        run: node --check plugin/web/run-config.js
+      - name: Check panel JavaScript
+        run: node --check plugin/web/panel.js
+      - name: Test plugin
+        run: cargo test --manifest-path plugin/Cargo.toml
+      - name: Build plugin
+        run: openidea-plugin build plugin
+      - name: Check plugin
+        run: openidea-plugin check plugin
+      - name: Publish debugger bundle
+        run: |
+          dotnet publish debugger/src/NetFxDbg.Cli/NetFxDbg.Cli.csproj -c Release --self-contained false -o dist/netfxdbg --nologo -warnaserror
+          if ($LASTEXITCODE -ne 0) { throw 'Debugger publish failed.' }
+          foreach ($relative in @('netfxdbg.exe', 'engines/x86/NetFxDbg.Engine.exe', 'engines/x64/NetFxDbg.Engine.exe')) {
+            if (-not (Test-Path -LiteralPath "dist/netfxdbg/$relative" -PathType Leaf)) {
+              throw "Incomplete debugger bundle: $relative"
+            }
+          }
+          Compress-Archive -Path dist/netfxdbg/* -DestinationPath dist/netfxdbg-win-x64.zip -Force
+      - name: Pack NuGet tool
+        run: |
+          dotnet pack debugger/src/NetFxDbg.Cli/NetFxDbg.Cli.csproj -c Release -o dist/nupkg --nologo -warnaserror
+          if ($LASTEXITCODE -ne 0) { throw 'NuGet tool packaging failed.' }
+          $packages = @(Get-ChildItem -LiteralPath dist/nupkg -Filter '*.nupkg' -File)
+          if ($packages.Count -ne 1) { throw 'Expected exactly one NuGet tool package.' }
+          New-Item -ItemType Directory -Path dist/release-assets -Force | Out-Null
+          $packages | Copy-Item -Destination dist/release-assets
+      - name: Pack and validate plugin archive
+        run: |
+          $manifest = Get-Content -LiteralPath plugin/plugin.toml -Raw
+          $versionMatches = [regex]::Matches($manifest, '(?m)^version\s*=\s*"([^"]+)"\s*(?:#.*)?$')
+          if ($versionMatches.Count -ne 1) { throw 'Expected exactly one plugin version in plugin.toml.' }
+          $version = $versionMatches[0].Groups[1].Value
+          if ($version -notmatch '^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$') {
+            throw "Invalid plugin version: $version"
+          }
+          $archive = "dist/release-assets/kylinyz.netfx-webforms-$version.oiplugin"
+          openidea-plugin pack plugin --out $archive
+          if ($LASTEXITCODE -ne 0) { throw 'Plugin packaging failed.' }
+          openidea-plugin check $archive
+          if ($LASTEXITCODE -ne 0) { throw 'Packed plugin validation failed.' }
+      - name: Stage release assets and checksums
+        run: |
+          Copy-Item -LiteralPath dist/netfxdbg-win-x64.zip -Destination dist/release-assets
+          $assets = @(Get-ChildItem -LiteralPath dist/release-assets -File | Where-Object Name -ne 'SHA256SUMS.txt' | Sort-Object Name)
+          if ($assets.Count -ne 3) { throw 'Expected debugger ZIP, NuGet package and plugin archive.' }
+          $checksums = foreach ($asset in $assets) {
+            $hash = (Get-FileHash -LiteralPath $asset.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$hash  $($asset.Name)"
+          }
+          $checksums | Set-Content -LiteralPath dist/release-assets/SHA256SUMS.txt -Encoding utf8
+      - name: Upload release assets
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-assets
+          path: dist/release-assets/*
+          if-no-files-found: error
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $assets = @(Get-ChildItem -LiteralPath dist/release-assets -File | Sort-Object Name | Select-Object -ExpandProperty FullName)
+          if ($assets.Count -ne 4) { throw "Expected 4 release assets (zip, nupkg, oiplugin, SHA256SUMS.txt); found $($assets.Count)." }
+          gh release create "$env:GITHUB_REF_NAME" @assets --title "$env:GITHUB_REF_NAME" --generate-notes
+          if ($LASTEXITCODE -ne 0) { throw 'GitHub Release creation failed.' }

@@ -1,0 +1,14 @@
+id = "webforms"
+name = "ASP.NET Web Forms"
+extensions = ["aspx", "ascx", "master", "ashx", "asmx", "axd"]
+block-comment = ["<%--", "--%>"]
+indent = { tab-size = 4, insert-spaces = true }
+ui-mode = "HTML"
+tree-sitter = "html"
+
+[debugger]
+adapter = "netfxdbg"
+command = "netfxdbg"
+args = ["--interpreter=vscode"]
+transport = "stdio"
+install-hint = "Install netfxdbg from the repository (debugger/scripts/install-local.ps1) or GitHub Releases and ensure netfxdbg is on PATH"

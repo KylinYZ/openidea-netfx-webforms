@@ -1,0 +1,27 @@
+# .NET / Visual Studio
+**/bin/
+**/obj/
+TestResults/
+**/TestResults/
+*.user
+*.suo
+.vs/
+.dotnet/
+.packages/
+
+# Rust / WASM plugin
+plugin/target/
+plugin/dist/
+
+# Release artifacts
+dist/
+*.oiplugin
+*.nupkg
+*.snupkg
+
+# OS / editor residue
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+*~
