@@ -71,10 +71,11 @@ public sealed class V03PartATests(BuiltFixtures fixtures) : IClassFixture<BuiltF
                 EndGlobal
                 """);
             var runner = new MsBuildRunner();
-            foreach (var mode in new[] { BuildMode.Clean, BuildMode.Rebuild, BuildMode.Safe }) {
+            foreach (var mode in new[] { BuildMode.Full, BuildMode.Clean, BuildMode.Rebuild, BuildMode.Safe }) {
                 var result = await runner.BuildAsync(fixtures.MsBuild.Path, solution, mode);
                 Assert.True(result.ExitCode == 0, result.StandardOutput + result.StandardError);
-                Assert.Equal(mode != BuildMode.Clean, File.Exists(BuiltFixtures.Assembly("45")));
+                Assert.True(File.Exists(BuiltFixtures.Assembly("45")) == (mode != BuildMode.Clean),
+                    $"Unexpected output state after solution {mode}:{Environment.NewLine}{result.StandardOutput}{result.StandardError}");
             }
             var broken = Path.Combine(root, "Broken.csproj"); var source = Path.Combine(root, "Broken.cs");
             File.WriteAllText(source, "class Broken { void Method() { missing; } }");
