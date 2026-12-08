@@ -19,6 +19,12 @@ dist/
 *.nupkg
 *.snupkg
 
+# Publisher signing material
+*.key
+*.pem
+publisher.key
+secrets/
+
 # OS / editor residue
 .DS_Store
 Thumbs.db

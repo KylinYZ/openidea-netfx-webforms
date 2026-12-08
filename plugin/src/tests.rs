@@ -33,6 +33,9 @@ fn workspace() -> MockHost {
     mock.add_file(PROJECT, CSPROJ);
     mock.add_file(&format!("{WEB}/Web.config"), "<configuration/>");
     mock.add_file(CONFIG, SITE);
+    mock.on_process("netfxdbg", |args, _| {
+        Ok(netfx_success(if args == ["--version"] { "netfxdbg 0.4.0" } else { "" }))
+    });
     mock
 }
 
@@ -338,7 +341,12 @@ fn app_host_debug_full_build_uses_override_and_warns_on_stale_path() {
 
 #[test]
 fn skip_build_works_without_project_and_rejects_invalid_port_or_site() {
-    let mock = MockHost::install();
+    let mock = MockHost::install().with_capabilities(&["project.read", "process:netfxdbg"]);
+    mock.set_project_root(None);
+    mock.on_process("netfxdbg", |args, _| {
+        assert_eq!(args, ["--version"]);
+        Ok(netfx_success("netfxdbg 0.4.0"))
+    });
     let mut plugin = WebFormsPlugin::default();
     let result = prepare(
         &mut plugin,
@@ -360,7 +368,7 @@ fn skip_build_works_without_project_and_rejects_invalid_port_or_site() {
             "v4.0"
         ])
     );
-    assert!(mock.process_runs().is_empty());
+    assert_eq!(mock.process_runs().len(), 1);
     for port in [0, 65536] {
         assert!(
             prepare(
@@ -815,6 +823,7 @@ fn health_check_refreshes_environment_and_prepares_workspace_markdown() {
         r#"Project("{OLD}") = "Portal", "Portal/Portal.csproj", "{ID}""#,
     );
     mock.on_process("netfxdbg", |args, _| match args[0].as_str() {
+        "--version" => Ok(netfx_success("netfxdbg 0.4.0")),
         "env" => {
             assert_eq!(args, ["env", "--json"]);
             Ok(netfx_success(r#"{
@@ -885,12 +894,14 @@ fn health_check_refreshes_environment_and_prepares_workspace_markdown() {
         mock.view_messages(),
         [messages[0].clone(), messages[0].clone()]
     );
+    assert_eq!(mock.process_runs().iter().filter(|run| run.args == ["--version"]).count(), 1);
 }
 
 #[test]
 fn attach_command_starts_debug_and_panel_warns_for_elevated_process() {
     let mock = workspace();
     mock.on_process("netfxdbg", |args, _| {
+        if args == ["--version"] { return Ok(netfx_success("netfxdbg 0.4.0")); }
         assert_eq!(args, ["ps", "--json"]);
         Ok(netfx_success(r#"[
             {"pid":1234,"name":"iisexpress.exe","bitness":"x86","site":"Portal","commandLine":"iisexpress.exe /site:Portal"},
@@ -952,6 +963,7 @@ fn attach_command_starts_debug_and_panel_warns_for_elevated_process() {
 fn attach_fallback_upserts_saved_config_and_prepares_without_build() {
     let mock = workspace();
     mock.on_process("netfxdbg", |args, _| {
+        if args == ["--version"] { return Ok(netfx_success("netfxdbg 0.4.0")); }
         assert_eq!(args, ["ps", "--json"]);
         Ok(netfx_success(r#"[{"pid":1234,"name":"iisexpress.exe","bitness":"x86"}]"#))
     });
@@ -976,7 +988,7 @@ fn attach_fallback_upserts_saved_config_and_prepares_without_build() {
     assert_eq!(prepared, json!({"command":"netfxdbg","args":["attach","--pid","1234"],"debugAdapter":"netfxdbg",
         "params":{"launchMode":"attach","attachPid":"1234","buildMode":"none"}}));
     assert!(prepare(&mut plugin, &mock, json!({"params":{"launchMode":"attach","attachPid":0}})).is_err());
-    assert_eq!(mock.process_runs().len(), 2);
+    assert_eq!(mock.process_runs().len(), 3);
 }
 
 const SOLUTION: &str = "/Work/Portal/Portal.sln";
@@ -1054,6 +1066,7 @@ fn build_commands_publish_failed_build_diagnostics_and_clear_on_clean() {
     let mock = workspace();
     mock.add_file(SOLUTION, "");
     mock.on_process("netfxdbg", |args, _| {
+        if args == ["--version"] { return Ok(netfx_success("netfxdbg 0.4.0")); }
         match args[4].as_str() {
             "rebuild" => Ok(ProcessOutput {
                 status: Some(1),
@@ -1093,7 +1106,7 @@ fn build_commands_publish_failed_build_diagnostics_and_clear_on_clean() {
     assert!(plugin.run(ROOT, "webforms", "webforms clean"));
     assert!(plugin.run(ROOT, "webforms", "webforms rebuild"));
     let expected = [(PROJECT, "rebuild"), (PROJECT, "clean"), (SOLUTION, "full"), (SOLUTION, "full"), (PROJECT, "clean"), (PROJECT, "rebuild")];
-    let runs = mock.process_runs();
+    let runs: Vec<_> = mock.process_runs().into_iter().filter(|run| run.args != ["--version"]).collect();
     assert_eq!(runs.len(), expected.len());
     for (run, (path, mode)) in runs.iter().zip(expected) {
         assert_eq!(run.program, "netfxdbg");
@@ -1479,7 +1492,7 @@ fn attach_rejects_invalid_pids_and_failed_or_empty_discovery() {
         );
     }
     assert!(mock.process_runs().is_empty());
-    mock.on_process("netfxdbg", |_, _| Ok(netfx_success("[]")));
+    mock.on_process("netfxdbg", |args, _| Ok(netfx_success(if args == ["--version"] { "netfxdbg 0.4.0" } else { "[]" })));
     assert!(
         matches!(plugin.run_command("attach-process", &ctx, Some("1234")),
         Err(Error::Failed(message)) if message.contains("No attachable processes found"))
@@ -1589,6 +1602,7 @@ fn view_messages_reply_with_context_state_and_action_identity() {
     let mock = workspace();
     mock.set_locale("zh-CN");
     mock.on_process("netfxdbg", |args, _| match args[0].as_str() {
+        "--version" => Ok(netfx_success("netfxdbg 0.4.0")),
         "env" => { assert_eq!(args, ["env", "--json"]); Ok(netfx_success(r#"{"msbuilds":["tool",{"path":"other","version":null}],"frameworks":null,"iisExpress":{"x86":null,"x64":{"path":"iis"}}}"#)) }
         "ps" => { assert_eq!(args, ["ps", "--json"]); Ok(netfx_success(r#"[{"pid":1234,"name":"iisexpress.exe","bitness":"x86","commandLine":"iisexpress","site":"Portal"}]"#)) }
         _ => panic!("unexpected arguments: {args:?}"),
@@ -1626,4 +1640,291 @@ fn view_messages_reply_with_context_state_and_action_identity() {
         values[2],
         json!({"type":"panel-result","ok":true,"action":"upsert-config","projectPath":PROJECT})
     );
+}
+
+fn provider_document(marked: &str) -> (openidea_plugin::providers::Document, openidea_plugin::Position) {
+    let offset = marked.find('|').unwrap_or(marked.len());
+    let prefix = &marked[..offset];
+    let line = prefix.bytes().filter(|byte| *byte == b'\n').count() as u32;
+    let column = prefix.rsplit('\n').next().unwrap().encode_utf16().count() as u32;
+    (openidea_plugin::providers::Document {
+        path: format!("{WEB}/Pages/Default.aspx"), language: "webforms".into(), version: 1,
+        text: marked.replacen('|', "", 1),
+    }, openidea_plugin::Position::new(line, column))
+}
+
+#[test]
+fn attach_config_requires_dotnet_workspace_markers() {
+    for marker in [None, Some("Portal.csproj"), Some("Portal.sln"), Some("Web.config"), Some("web.config")] {
+        let mock = MockHost::install().with_capabilities(&["project.read"]);
+        mock.set_project_root(Some(ROOT));
+        mock.add_file("/Work/README.md", "ordinary workspace");
+        mock.add_file("/Work/.gitignore", "dist/");
+        if let Some(marker) = marker { mock.add_file(&format!("{ROOT}/Nested/{marker}"), ""); }
+        let configs = WebFormsPlugin::default().execution_configurations(ROOT);
+        assert_eq!(configs.len(), usize::from(marker.is_some()), "{marker:?}");
+        if !configs.is_empty() { assert_eq!(configs[0].launch.config.id, "netfx-attach"); }
+        assert!(mock.process_runs().is_empty());
+    }
+}
+
+#[test]
+fn attach_sort_prioritizes_web_hosts_and_is_stable_with_case_and_pid() {
+    let mut rows = vec![
+        json!({"name":"Listary.exe","pid":1}),
+        json!({"name":"w3wp.exe","pid":20,"site":"A"}),
+        json!({"name":"iisexpress.exe","pid":15,"site":"B"}),
+        json!({"name":"IISEXPRESS.EXE","pid":11,"site":"a"}),
+        json!({"name":"iisexpress","pid":10,"site":"A"}),
+        json!({"name":"iisexpress.exe","pid":12,"site":"a"}),
+    ];
+    services::sort_processes(&mut rows);
+    assert_eq!(rows.iter().map(|row| row["pid"].as_u64().unwrap()).collect::<Vec<_>>(), [10,11,12,15,20,1]);
+}
+
+#[test]
+fn webforms_completes_directives_control_names_and_properties() {
+    use openidea_plugin::providers::Providers;
+    let mock = workspace();
+    let mut plugin = WebFormsPlugin::default();
+    for (markup, expected) in [
+        ("<%@ |", vec!["Page","Control","Master","Register","Import","Assembly","WebHandler","WebService","OutputCache"]),
+        ("<%@ Page | %>", vec!["Language","AutoEventWireup","CodeBehind","CodeFile","Inherits","MasterPageFile","Title","EnableViewState","ValidateRequest"]),
+        ("<%@ Register | %>", vec!["TagPrefix","TagName","Src","Namespace","Assembly"]),
+        ("<asp:|", vec!["Button","TextBox","GridView","UpdatePanel","ValidationSummary"]),
+        ("<asp:Button | />", vec!["ID","runat","Text","CssClass","Visible","Enabled","ToolTip","AutoPostBack","ValidationGroup","OnClick","OnRowCommand","OnPreRender"]),
+    ] {
+        let (doc, at) = provider_document(markup);
+        let items = plugin.completion(&doc, at, None);
+        for label in expected { assert!(items.iter().any(|item| item.label == label), "{markup} missing {label}"); }
+        if let Some(item) = items.iter().find(|item| item.label == "runat") {
+            assert_eq!(item.insert_text, "runat=\"server\"");
+        }
+    }
+    for (markup, label, expected) in [("<asp:Bu|tton />", "Label", "<asp:Label />"), ("<%@ Pa|ge %>", "Control", "<%@ Control %>")] {
+        let (doc, at) = provider_document(markup);
+        let items = plugin.completion(&doc, at, None);
+        let item = items.into_iter().find(|item| item.label == label).unwrap();
+        let replace = item.replace.unwrap();
+        let mut result = doc.text.clone();
+        result.replace_range(replace.start.character as usize..replace.end.character as usize, &item.insert_text);
+        assert_eq!(result, expected);
+    }
+    assert!(mock.process_runs().is_empty());
+}
+
+#[test]
+fn webforms_handler_completion_and_definition_use_single_paired_file_with_utf16_positions() {
+    use openidea_plugin::providers::Providers;
+    let mock = workspace();
+    let source = "// 😀\r\npublic partial class Page {\r\n    protected void Save_Click(object sender, System.EventArgs e) {}\r\n    private void Reset() {}\r\n    public void Other<T>(T value) {}\r\n    // protected void Comment() {}\r\n    string text = @\"protected void Fake() {}\";\r\n    protected void 保存(object sender, EventArgs args) {}\r\n}";
+    mock.add_file(&format!("{WEB}/Pages/Default.aspx.cs"), source);
+    let mut plugin = WebFormsPlugin::default();
+    let (doc, at) = provider_document("<asp:Button runat='server' OnClick='Sa|ve_Click' />");
+    let items = plugin.completion(&doc, at, None);
+    assert!(items.iter().any(|item| item.label == "Save_Click" && item.detail.as_ref().unwrap().contains("object sender")));
+    assert!(items.iter().any(|item| item.label == "Reset"));
+    assert!(items.iter().any(|item| item.label == "保存"));
+    assert!(!items.iter().any(|item| item.label == "Fake" || item.label == "Comment"));
+    let locations = plugin.definition(&doc, at);
+    assert_eq!(locations.len(), 1);
+    assert_eq!(locations[0].path, format!("{WEB}/Pages/Default.aspx.cs"));
+    assert_eq!(locations[0].range.start, openidea_plugin::Position::new(2, 19));
+    assert_eq!(locations[0].range.end, openidea_plugin::Position::new(2, 29));
+    assert!(mock.process_runs().is_empty());
+}
+
+#[test]
+fn webforms_tilde_definition_uses_nested_project_on_initial_activation() {
+    use openidea_plugin::providers::Providers;
+    let mock = workspace();
+    mock.on_own_command("open-console-url", |_| Ok(None));
+    mock.add_file(&format!("{WEB}/Site.Master"), "<%@ Master %>");
+    mock.add_file(&format!("{WEB}/Pages/PageCode.cs"), "protected void Click() {}");
+    mock.add_file(&format!("{WEB}/Widgets/Box.ascx"), "<%@ Control %>");
+    let mut plugin = WebFormsPlugin::default();
+    plugin.activate(&Context::default()).unwrap();
+    assert!(plugin.scans.is_empty());
+    for (markup, expected) in [
+        ("<%@ Page MasterPageFile='~/Site.Ma|ster' %>", format!("{WEB}/Site.Master")),
+        ("<%@ Page CodeBehind='PageCo|de.cs' %>", format!("{WEB}/Pages/PageCode.cs")),
+        ("<%@ Page CodeFile='PageCo|de.cs' %>", format!("{WEB}/Pages/PageCode.cs")),
+        ("<%@ Register Src='~/Widgets/Bo|x.ascx' %>", format!("{WEB}/Widgets/Box.ascx")),
+    ] {
+        let (doc, at) = provider_document(markup);
+        let locations = plugin.definition(&doc, at);
+        assert_eq!(locations.len(), 1, "{markup}");
+        assert_eq!(locations[0].path, expected);
+        assert_eq!(locations[0].range, openidea_plugin::Range::default());
+    }
+    assert!(plugin.scans.is_empty());
+    assert!(mock.process_runs().is_empty());
+}
+
+#[test]
+fn webforms_diagnostics_cover_all_five_rules_and_clear_valid_documents() {
+    use openidea_plugin::diagnostics::DiagnosticsProvider;
+    let mock = workspace();
+    mock.add_file(&format!("{WEB}/Pages/Default.aspx.cs"), "protected void Found(object sender, EventArgs args) {}");
+    let mut plugin = WebFormsPlugin::default();
+    let (doc, _) = provider_document("<%@ Page CodeBehind='Missing.cs' %>\n<asp:Button ID='Save' />\n<asp:Button runat='server' ID='Box' />\n<asp:TextBox runat='server' ID='box' OnTextChanged='Missing' />\n<%-- unclosed");
+    mock.add_file(&format!("{WEB}/Pages/Missing.cs"), "protected void Found() {}");
+    let mut doc = doc;
+    doc.text = doc.text.replace("CodeBehind='Missing.cs'", "MasterPageFile='Missing.master'");
+    let diagnostics = plugin.diagnostics(&doc);
+    for code in ["WF001","WF002","WF003","WF004","WF005"] {
+        assert!(diagnostics.iter().any(|diagnostic| diagnostic.code.as_deref() == Some(code)), "missing {code}: {diagnostics:?}");
+    }
+    assert_eq!(diagnostics.iter().find(|diagnostic| diagnostic.code.as_deref() == Some("WF002")).unwrap().range.start.line, 3);
+    let (valid, _) = provider_document("<asp:Button runat='server' ID='Save' OnClick='Found' />");
+    assert!(plugin.diagnostics(&valid).is_empty());
+    assert!(mock.process_runs().is_empty());
+}
+
+#[test]
+fn webforms_templates_scripts_and_client_events_do_not_produce_false_warnings() {
+    use openidea_plugin::diagnostics::DiagnosticsProvider;
+    use openidea_plugin::providers::Providers;
+    let mock = workspace();
+    mock.add_file(&format!("{WEB}/Pages/Default.aspx.cs"), "protected void Found() {}");
+    let (doc, at) = provider_document(r#"<%@ Page CodeBehind="Default.aspx.cs" %>
+<asp:GridView runat="server"><Columns><asp:TemplateField><ItemTemplate>
+<asp:Label runat="server" Text='<%# Eval("Name") %>' /></ItemTemplate></asp:TemplateField>
+<asp:BoundField /><asp:ButtonField /><asp:CommandField /><asp:HyperLinkField />
+<asp:Parameter /><asp:ListItem /><ContentTemplate /><Triggers /></Columns></asp:GridView>
+<button onclick="client|Click()">Save</button><button runat="server" onclick="clientClick()" />
+<asp:Button runat="server" OnClientClick="return confirm('Save?')" OnClick="Found" />
+<script>const template = '<asp:Button ID="Fake" />'; const compare = first < second;</script>
+<SCRIPT>const another = '<asp:Label />';</SCRIPT><style>.notice::before { content: '<asp:TextBox />'; }</style>
+<!-- <asp:Button /> --><%-- <asp:Label /> --%>"#);
+    let mut plugin = WebFormsPlugin::default();
+    assert!(plugin.diagnostics(&doc).is_empty(), "{:?}", plugin.diagnostics(&doc));
+    assert!(plugin.completion(&doc, at, None).is_empty());
+    assert!(plugin.definition(&doc, at).is_empty());
+    for text in ["<%@ Page", "<%-- comment", "<% if (true) {", "<asp:Label Text='<%# Eval(\"Name\")' />", "<script>const value = '<% missing';</script>"] {
+        let (doc, _) = provider_document(text);
+        assert!(plugin.diagnostics(&doc).iter().any(|diagnostic| diagnostic.code.as_deref() == Some("WF004")), "{text}");
+    }
+    assert!(mock.process_runs().is_empty());
+}
+
+#[test]
+fn webforms_missing_codebehind_avoids_missing_handler_false_warning_and_caps_diagnostics() {
+    use openidea_plugin::diagnostics::DiagnosticsProvider;
+    let _mock = workspace();
+    let mut plugin = WebFormsPlugin::default();
+    let (doc, _) = provider_document("<asp:Button runat='server' OnClick='InheritedHandler' />");
+    assert!(plugin.diagnostics(&doc).is_empty());
+    let (doc, _) = provider_document(&"<asp:Button />\n".repeat(6_000));
+    assert_eq!(plugin.diagnostics(&doc).len(), 5_000);
+}
+
+#[test]
+fn webforms_over_100kb_provider_calls_complete_under_25ms() {
+    use openidea_plugin::diagnostics::DiagnosticsProvider;
+    use openidea_plugin::providers::Providers;
+    use std::time::{Duration, Instant};
+    let mock = workspace();
+    mock.add_file(&format!("{WEB}/Pages/Default.aspx.cs"), "protected void Found(object sender, EventArgs args) {}");
+    let mut text = "<asp:Label runat='server' Text='A long description for the page without a control ID' />\n".repeat(1_300);
+    text.push_str("<asp:Button runat='server' OnClick='Fo|und' />");
+    let (doc, at) = provider_document(&text);
+    assert!(doc.text.len() > 100 * 1024);
+    let mut plugin = WebFormsPlugin::default();
+    let start = Instant::now();
+    assert!(!plugin.completion(&doc, at, None).is_empty());
+    let completion = start.elapsed();
+    let start = Instant::now();
+    assert_eq!(plugin.definition(&doc, at).len(), 1);
+    let definition = start.elapsed();
+    let start = Instant::now();
+    assert!(plugin.diagnostics(&doc).is_empty());
+    let diagnostics = start.elapsed();
+    println!("{} bytes: completion {completion:?}, definition {definition:?}, diagnostics {diagnostics:?}", doc.text.len());
+    for elapsed in [completion, definition, diagnostics] { assert!(elapsed < Duration::from_millis(25), "{elapsed:?}"); }
+    assert!(mock.process_runs().is_empty());
+}
+
+#[test]
+fn health_checks_project_specific_targeting_packs_roslyn_web_targets_and_bitness() {
+    let _mock = workspace();
+    let scan = WorkspaceScan { projects: vec![scanner::WebFormsProject {
+        name: "Portal".into(), target_framework: Some("v4.5.2".into()), use_64_bit_iis_express: Some(true), ..Default::default()
+    }], ..Default::default() };
+    let missing = json!({"frameworks":["v4.5","v4.8"],"msbuilds":[{"path":"MSBuild.exe","hasWebTargets":false}],"iisExpress":{"x86":"iisexpress.exe"},"roslyn":{"buildHostNet472Found":false,"dotnetSdks":["8.0.422"]}});
+    assert!(!services::framework_installed(&missing, "v4.5.2"));
+    assert_eq!(services::roslyn_readiness(&missing), (false,false));
+    let report = services::health_report(&missing, Some(&scan)).0.content;
+    for text in ["Missing v4.5.2", "Microsoft.NETFramework.ReferenceAssemblies.net452", "ASP.NET 和 Web 开发", "设置 → 语言和框架 → 语言服务器", "Required IIS Express x64 executable is missing"] { assert!(report.contains(text), "{text}"); }
+    let installed = json!({"frameworks":[{"version":"v4.5.2","path":"reference"}],"msbuilds":[{"path":"MSBuild.exe","hasWebTargets":true}],"iisExpress":{"x64":"iisexpress.exe"},"roslyn":{"buildHostNet472Found":true,"dotnetSdks":["8.0.422","10.0.402"]}});
+    assert!(services::framework_installed(&installed, "V4.5.2"));
+    assert!(services::framework_installed(&json!({"frameworks":[],"referenceAssemblies":["v4.5.2"]}), "v4.5.2"));
+    assert_eq!(services::roslyn_readiness(&installed), (true,true));
+    let report = services::health_report(&installed, Some(&scan)).0.content;
+    assert!(!report.contains("Missing v4.5.2") && !report.contains("Required IIS Express x64 executable is missing"));
+}
+
+#[test]
+fn debugger_version_validation_covers_missing_failed_old_and_compatible() {
+    for version in [None, Some(""), Some("garbage"), Some("netfxdbg 0.2.0"), Some("netfxdbg 0.3.0"), Some("netfxdbg 0.4.0-preview")] {
+        assert!(services::check_debugger_version(version).is_err(), "{version:?}");
+    }
+    for version in ["netfxdbg 0.4.0", "netfxdbg 0.5.0", "netfxdbg 1.0.0\n"] {
+        assert!(services::check_debugger_version(Some(version)).is_ok(), "{version}");
+    }
+    for response in [None, Some("netfxdbg 0.3.0"), Some("netfxdbg 0.4.0"), Some("netfxdbg 0.5.0")] {
+        let mock = workspace();
+        mock.on_process("netfxdbg", move |args, _| {
+            assert_eq!(args, ["--version"]);
+            response.map(|text| Ok(netfx_success(text))).unwrap_or_else(|| Err(Error::NotFound("netfxdbg".into())))
+        });
+        let mut plugin = WebFormsPlugin::default();
+        let project = mock.invocation().project().unwrap();
+        for _ in 0..3 {
+            let result = services::ensure_debugger_version(&mut plugin, Some(&project));
+            assert_eq!(result.is_ok(), response.is_some_and(|response| response.contains("0.4.0") || response.contains("0.5.0")));
+        }
+        assert_eq!(mock.process_runs().len(), 1);
+        let notices = mock.notifications_with_actions();
+        if services::check_debugger_version(response).is_err() {
+            assert_eq!(notices.len(), 1);
+            assert_eq!(notices[0].actions.len(), 2);
+            assert!(mock.output()["WebForms"].contains("debugger/scripts/install-local.ps1"));
+        } else { assert!(notices.is_empty()); }
+    }
+}
+
+#[test]
+fn debugger_version_failures_block_launch_and_build_before_business_process_start() {
+    for version in ["netfxdbg 0.2.0", "netfxdbg 0.3.0"] {
+        let mock = workspace();
+        mock.on_process("netfxdbg", move |args, _| {
+            assert_eq!(args, ["--version"]);
+            Ok(netfx_success(version))
+        });
+        let mut plugin = WebFormsPlugin::default();
+        plugin.scans.insert(ROOT.into(), WorkspaceScan { project_root: ROOT.into(), ..Default::default() });
+        let project = mock.invocation().project().unwrap();
+        assert!(prepare(&mut plugin, &mock, json!({"params":{"webDir":WEB,"buildMode":"none","port":"8080"}})).is_err());
+        assert!(run_config::build(&mut plugin, Some(&project), PROJECT, "safe", "Debug", "", None, None).is_err());
+        assert_eq!(mock.process_runs().len(), 1);
+        assert!(mock.configuration_runs().is_empty());
+        assert!(mock.output()["WebForms"].contains("0.4.0"));
+    }
+}
+
+#[test]
+fn debugger_version_nonzero_status_and_cancellation_do_not_accept_reported_version() {
+    let mock = workspace();
+    mock.on_process("netfxdbg", |_, _| Ok(ProcessOutput {
+        status: Some(1), stdout: "netfxdbg 0.4.0".into(), stderr: "discovery failed".into(),
+    }));
+    let mut plugin = WebFormsPlugin::default();
+    assert!(services::ensure_debugger_version(&mut plugin, None).is_err());
+    assert!(services::ensure_debugger_version(&mut plugin, None).is_err());
+    assert_eq!(mock.process_runs().len(), 1);
+    let mut plugin = WebFormsPlugin::default();
+    mock.on_process("netfxdbg", |_, _| Err(Error::Cancelled));
+    assert!(matches!(services::ensure_debugger_version(&mut plugin, None), Err(Error::Cancelled)));
+    assert!(plugin.debugger_version.is_none());
 }

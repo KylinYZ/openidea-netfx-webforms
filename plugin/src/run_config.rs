@@ -162,6 +162,7 @@ pub fn prepare_run_config(
         let pid = supplied.get("attachPid").and_then(|pid| pid.parse::<u32>().ok())
             .filter(|pid| *pid > 0)
             .ok_or_else(|| Error::Failed("Enter a valid process ID to attach.".into()))?;
+        crate::services::ensure_debugger_version(plugin, ctx.project().as_ref())?;
         supplied.insert("buildMode".into(), "none".into());
         return Ok(Some(json!({"command": "netfxdbg", "args": attach_args(pid.into()),
             "debugAdapter": "netfxdbg", "params": supplied}).to_string()));
@@ -253,6 +254,7 @@ pub fn prepare_run_config(
     if !matches!(mode, "run" | "debug") {
         return Err(Error::Failed(format!("Unknown launch mode: {mode}")));
     }
+    crate::services::ensure_debugger_version(plugin, project.as_ref())?;
     if params["buildMode"] != "none" {
         build(
             plugin,
@@ -376,6 +378,7 @@ pub fn build(
             "Choose Safe, Full, Clean, or Rebuild and Debug or Release configuration.".into(),
         ));
     }
+    crate::services::ensure_debugger_version(plugin, project)?;
     if matches!(mode, "full" | "rebuild")
         && host::setting_bool("warnOnBeforeBuildTransform").unwrap_or(true)
         && let Some(warning) = web.and_then(|web| web.before_build_warning.as_deref())

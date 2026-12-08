@@ -20,7 +20,9 @@ internal sealed class DapClient : IAsyncDisposable
     private readonly ConcurrentQueue<string> _log = new();
     private readonly Task _reader, _stderr;
     private int _sequence;
-    public static string Cli => Path.Combine(BuiltFixtures.Root, "src", "NetFxDbg.Cli", "bin", "Debug", "net8.0", "netfxdbg.exe");
+    public static string Cli => Environment.GetEnvironmentVariable("NETFXDBG_TEST_CLI") is { Length: > 0 } installed
+        ? Path.GetFullPath(installed)
+        : Path.Combine(BuiltFixtures.Root, "src", "NetFxDbg.Cli", "bin", "Debug", "net8.0", "netfxdbg.exe");
     public string Log => string.Join("\n", _log);
     public DapClient()
     {
@@ -236,7 +238,7 @@ public sealed class IterationTwoTests : IClassFixture<BuiltFixtures>
         Assert.Empty(apphost.RootElement.GetProperty("sites").EnumerateArray());
         Assert.Empty(apphost.RootElement.GetProperty("configs").EnumerateArray());
         Assert.NotEmpty(await RunCli("build", "--project", Path.Combine(BuiltFixtures.Fixture("45"), "FixtureWebForms45.csproj"), "--mode", "safe"));
-        Assert.Contains("0.3.0", await RunCli("--version")); Assert.Contains("--interpreter=vscode", await RunCli("--help"));
+        Assert.Equal("netfxdbg 0.4.0", (await RunCli("--version")).Trim()); Assert.Contains("--interpreter=vscode", await RunCli("--help"));
         foreach (var shell in new[] { Path.Combine(Environment.SystemDirectory, "cmd.exe"), Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe") })
             Assert.Throws<ArgumentException>(() => SecurityValidator.ValidateTargetExecutable(shell));
     }

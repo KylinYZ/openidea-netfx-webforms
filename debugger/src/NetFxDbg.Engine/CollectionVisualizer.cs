@@ -242,13 +242,26 @@ public sealed partial class VariableInspector
             var obj = value.As<CorDebugObjectValue>();
             if (IsType(obj, "System.Data.DataRow"))
             {
-                var columns = ListStorage(Columns(Field(value, "_table")));
+                var table = Field(value, "_table");
+                var columns = ListStorage(Columns(table));
                 if (index.Raw is string columnName)
                 {
                     for (var offset = 0; offset < columns.Count; offset++)
                     {
                         var column = columns.Items.GetElementAtPosition(offset);
                         if (Text(Field(column, "_columnName")) == columnName) return Cell(value, column);
+                    }
+                    if (Inspect("", Field(table, "_caseSensitive", "caseSensitive")).Raw is false)
+                    {
+                        CorDebugValue? match = null;
+                        for (var offset = 0; offset < columns.Count; offset++)
+                        {
+                            var column = columns.Items.GetElementAtPosition(offset);
+                            if (!Text(Field(column, "_columnName")).Equals(columnName, StringComparison.OrdinalIgnoreCase)) continue;
+                            if (match != null) throw new ArgumentException("Column name is ambiguous.");
+                            match = column;
+                        }
+                        if (match != null) return Cell(value, match);
                     }
                     throw new ArgumentException("Column not found.");
                 }

@@ -1,6 +1,6 @@
 # .NET Framework & WebForms for OpenIDEA
 
-`kylinyz.netfx-webforms` 0.2.0 支持在 Windows 上用 OpenIDEA 插件 API 1.21 开发 .NET Framework 4.5–4.8 ASP.NET Web Forms 应用。
+`kylinyz.netfx-webforms` 0.3.0 支持在 Windows 上用 OpenIDEA 插件 API 1.21 开发 .NET Framework 4.5–4.8 ASP.NET Web Forms 应用，需要 `netfxdbg >= 0.4.0`。
 
 1. 安装 Visual Studio MSBuild、项目对应的 .NET Framework 引用程序集和 IIS Express。在 [GitHub 仓库](https://github.com/KylinYZ/openidea-netfx-webforms)中运行 `debugger/scripts/install-local.ps1` 或从 [GitHub Releases](https://github.com/KylinYZ/openidea-netfx-webforms/releases) 安装 `netfxdbg`，并确保 OpenIDEA 能从 `PATH` 找到 `netfxdbg`。
 2. 用 **WebForms：打开解决方案（.sln）…** 选择工作区中的解决方案，或使用系统文件选择器从磁盘打开。进入解决方案目录后，在 **WebForms** 面板运行 **Scan Workspace**，再用 **Create/Update Run Config** 保存 IIS Express 配置。
@@ -14,6 +14,10 @@
 创建过程中写入失败时，解决权限或磁盘问题后，用相同目录、类型和名称再次运行向导。插件通过已有 `storage` 权限保存待完成计划，逐字节核对并复用已生成文件，继续创建缺失文件，并基于最新 `.csproj` 完成登记。已编辑或存在未保存修改的文件会阻止重试，用户可保留修改并选择新名称，或恢复生成内容后继续。当前命令 API 提供单文件原子替换，独占创建和比较后写入仍受 SDK 能力限制，创建时应避免其他进程同时写入这些路径。
 
 在面板进程列表中点击 **附加**，即可用 `netfxdbg` 启动原生 Debug 附加。标有 **需要管理员权限** 的进程需要以管理员身份重启 OpenIDEA 后再附加。若工作区未发现内置附加配置，插件会打开保存的 PID 配置，点击 **Debug** 即可附加。
+
+编辑 `.aspx`、`.ascx` 和 `.master` 时可补全指令、服务器控件、属性与代码隐藏中的事件处理方法。通过定义跳转打开事件方法或 `CodeBehind`、`CodeFile`、`MasterPageFile`、`Src` 引用文件，`~/` 按所属 Web 项目解析。WF001–WF005 实时检查缺少 `runat="server"`、重复服务器 ID、缺少事件方法、未闭合服务端块及不存在的引用文件。普通 HTML 客户端事件、脚本字符串以及模板和字段子标签按各自语义处理。
+
+**环境与 Roslyn 状态** 会逐项目核对目标框架包和 IIS Express 位数，同时检查 WebApplication.targets、Roslyn BuildHost-net472 与 .NET 10 SDK。发现缺项时在报告和面板中给出安装入口。首次环境检查或启动准备缓存本会话的 netfxdbg 版本结果，升级工具后重启 OpenIDEA 重新探测。
 
 ## 构建插件
 

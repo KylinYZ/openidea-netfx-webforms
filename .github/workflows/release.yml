@@ -17,6 +17,36 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Read release versions
+        id: versions
+        run: |
+          $manifest = (Get-Content -LiteralPath plugin/plugin.toml -Raw) -split '(?m)^[ \t]*\[', 2 | Select-Object -First 1
+          $values = @{}
+          foreach ($field in @('id', 'version')) {
+            $matches = [regex]::Matches($manifest, "(?m)^$field\s*=\s*`"([^`"]+)`"\s*(?:#.*)?$")
+            if ($matches.Count -ne 1) { throw "Expected one plugin $field." }
+            $values[$field] = $matches[0].Groups[1].Value
+          }
+          if ($values.id -notmatch '^[a-z0-9][a-z0-9.-]*$') { throw 'Invalid plugin ID.' }
+          [xml]$project = Get-Content -LiteralPath debugger/src/NetFxDbg.Cli/NetFxDbg.Cli.csproj -Raw
+          $versions = @($project.SelectNodes('/Project/PropertyGroup/Version'))
+          $packageIds = @($project.SelectNodes('/Project/PropertyGroup/PackageId'))
+          if ($versions.Count -ne 1 -or $packageIds.Count -ne 1) { throw 'Expected one CLI version and PackageId.' }
+          $debuggerVersion = $versions[0].InnerText
+          foreach ($version in @($values.version, $debuggerVersion)) {
+            if ($version -notmatch '^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$') {
+              throw "Invalid release version: $version"
+            }
+          }
+          $tag = "v$($values.version)"
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -cne $tag) {
+            throw 'Release tag must match the plugin manifest version.'
+          }
+          "plugin_id=$($values.id)" >> $env:GITHUB_OUTPUT
+          "plugin_version=$($values.version)" >> $env:GITHUB_OUTPUT
+          "debugger_version=$debuggerVersion" >> $env:GITHUB_OUTPUT
+          "package_id=$($packageIds[0].InnerText)" >> $env:GITHUB_OUTPUT
+          "tag=$tag" >> $env:GITHUB_OUTPUT
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: |
@@ -78,6 +108,8 @@ jobs:
       - name: Check plugin
         run: openidea-plugin check plugin
       - name: Publish debugger bundle
+        env:
+          DEBUGGER_VERSION: ${{ steps.versions.outputs.debugger_version }}
         run: |
           dotnet publish debugger/src/NetFxDbg.Cli/NetFxDbg.Cli.csproj -c Release --self-contained false -o dist/netfxdbg --nologo -warnaserror
           if ($LASTEXITCODE -ne 0) { throw 'Debugger publish failed.' }
@@ -86,34 +118,92 @@ jobs:
               throw "Incomplete debugger bundle: $relative"
             }
           }
-          Compress-Archive -Path dist/netfxdbg/* -DestinationPath dist/netfxdbg-win-x64.zip -Force
+          $actual = & ./dist/netfxdbg/netfxdbg.exe --version
+          if ($LASTEXITCODE -ne 0 -or "$actual".Trim() -ne "netfxdbg $env:DEBUGGER_VERSION") {
+            throw 'Published debugger version does not match the CLI project.'
+          }
+          Compress-Archive -Path dist/netfxdbg/* -DestinationPath "dist/netfxdbg-$env:DEBUGGER_VERSION-win-x64.zip" -Force
       - name: Pack NuGet tool
+        env:
+          DEBUGGER_VERSION: ${{ steps.versions.outputs.debugger_version }}
+          PACKAGE_ID: ${{ steps.versions.outputs.package_id }}
         run: |
           dotnet pack debugger/src/NetFxDbg.Cli/NetFxDbg.Cli.csproj -c Release -o dist/nupkg --nologo -warnaserror
           if ($LASTEXITCODE -ne 0) { throw 'NuGet tool packaging failed.' }
-          $packages = @(Get-ChildItem -LiteralPath dist/nupkg -Filter '*.nupkg' -File)
-          if ($packages.Count -ne 1) { throw 'Expected exactly one NuGet tool package.' }
+          $package = "dist/nupkg/$env:PACKAGE_ID.$env:DEBUGGER_VERSION.nupkg"
+          if (-not (Test-Path -LiteralPath $package -PathType Leaf)) { throw 'Expected versioned NuGet tool package.' }
           New-Item -ItemType Directory -Path dist/release-assets -Force | Out-Null
-          $packages | Copy-Item -Destination dist/release-assets
+          Copy-Item -LiteralPath $package -Destination dist/release-assets
       - name: Pack and validate plugin archive
+        env:
+          PLUGIN_ID: ${{ steps.versions.outputs.plugin_id }}
+          PLUGIN_VERSION: ${{ steps.versions.outputs.plugin_version }}
+          OPENIDEA_SIGNING_KEY: ${{ secrets.OPENIDEA_SIGNING_KEY }}
         run: |
-          $manifest = Get-Content -LiteralPath plugin/plugin.toml -Raw
-          $versionMatches = [regex]::Matches($manifest, '(?m)^version\s*=\s*"([^"]+)"\s*(?:#.*)?$')
-          if ($versionMatches.Count -ne 1) { throw 'Expected exactly one plugin version in plugin.toml.' }
-          $version = $versionMatches[0].Groups[1].Value
-          if ($version -notmatch '^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$') {
-            throw "Invalid plugin version: $version"
+          $archive = "dist/release-assets/$env:PLUGIN_ID-$env:PLUGIN_VERSION.oiplugin"
+          $tempKeyFile = $null
+          $keyText = $env:OPENIDEA_SIGNING_KEY
+          Remove-Item Env:OPENIDEA_SIGNING_KEY -ErrorAction SilentlyContinue
+          try {
+            if ([string]::IsNullOrWhiteSpace($keyText)) {
+              Write-Host 'Packing unsigned. For signed releases, configure repository secret OPENIDEA_SIGNING_KEY with the keygen file contents or Base64 of that file.'
+              openidea-plugin pack plugin --out $archive
+            } else {
+              try {
+                $decoded = [Convert]::FromBase64String($keyText.Trim())
+                if ($decoded.Length -ne 32) {
+                  $keyText = [Text.UTF8Encoding]::new($false, $true).GetString($decoded).Trim()
+                  $decoded = [Convert]::FromBase64String($keyText)
+                }
+                if ($decoded.Length -ne 32) { throw 'Invalid seed length.' }
+              } catch {
+                throw 'OPENIDEA_SIGNING_KEY must contain the keygen file text or Base64 of that UTF-8 file.'
+              }
+              $keyText = [Convert]::ToBase64String($decoded)
+              Write-Host "::add-mask::$keyText"
+              $tempKeyFile = Join-Path $env:RUNNER_TEMP "openidea-$([Guid]::NewGuid().ToString('N')).key"
+              [IO.File]::WriteAllText($tempKeyFile, $keyText, [Text.UTF8Encoding]::new($false))
+              $publisher = $env:PLUGIN_ID.Split('.')[0]
+              Write-Host "Packing signed archive for publisher $publisher."
+              openidea-plugin pack plugin --key $tempKeyFile --publisher $publisher --out $archive
+            }
+            if ($LASTEXITCODE -ne 0) { throw 'Plugin packaging failed.' }
+            openidea-plugin check $archive
+            if ($LASTEXITCODE -ne 0) { throw 'Packed plugin validation failed.' }
+          } finally {
+            if ($tempKeyFile -and (Test-Path -LiteralPath $tempKeyFile)) {
+              Remove-Item -LiteralPath $tempKeyFile -Force -ErrorAction Stop
+            }
+            $keyText = $null
+            $decoded = $null
           }
-          $archive = "dist/release-assets/kylinyz.netfx-webforms-$version.oiplugin"
-          openidea-plugin pack plugin --out $archive
-          if ($LASTEXITCODE -ne 0) { throw 'Plugin packaging failed.' }
-          openidea-plugin check $archive
-          if ($LASTEXITCODE -ne 0) { throw 'Packed plugin validation failed.' }
-      - name: Stage release assets and checksums
+      - name: Generate marketplace registration draft
+        env:
+          PLUGIN_ID: ${{ steps.versions.outputs.plugin_id }}
+          PLUGIN_VERSION: ${{ steps.versions.outputs.plugin_version }}
+          RELEASE_TAG: ${{ steps.versions.outputs.tag }}
         run: |
-          Copy-Item -LiteralPath dist/netfxdbg-win-x64.zip -Destination dist/release-assets
+          $name = "$env:PLUGIN_ID-$env:PLUGIN_VERSION.oiplugin"
+          $hash = (Get-FileHash -LiteralPath "dist/release-assets/$name" -Algorithm SHA256).Hash.ToLowerInvariant()
+          $url = "https://github.com/$env:GITHUB_REPOSITORY/releases/download/$env:RELEASE_TAG/$name"
+          $draft = @(
+            '# Registration draft. Review against the current community registry schema.',
+            '# Signed packages require a separately registered publisher public key.',
+            "id = `"$env:PLUGIN_ID`"",
+            "version = `"$env:PLUGIN_VERSION`"",
+            "url = `"$url`"",
+            "sha256 = `"$hash`"",
+            'suggest = ["*.sln", "*.csproj", "Web.config"]'
+          )
+          $draft | Set-Content -LiteralPath "dist/release-assets/$env:PLUGIN_ID.marketplace.toml" -Encoding utf8NoBOM
+          Write-Host "Marketplace draft targets $env:RELEASE_TAG. Manual builds require a matching published GitHub Release before submission."
+      - name: Stage release assets and checksums
+        env:
+          DEBUGGER_VERSION: ${{ steps.versions.outputs.debugger_version }}
+        run: |
+          Copy-Item -LiteralPath "dist/netfxdbg-$env:DEBUGGER_VERSION-win-x64.zip" -Destination dist/release-assets
           $assets = @(Get-ChildItem -LiteralPath dist/release-assets -File | Where-Object Name -ne 'SHA256SUMS.txt' | Sort-Object Name)
-          if ($assets.Count -ne 3) { throw 'Expected debugger ZIP, NuGet package and plugin archive.' }
+          if ($assets.Count -ne 4) { throw 'Expected debugger ZIP, NuGet package, plugin archive and marketplace draft.' }
           $checksums = foreach ($asset in $assets) {
             $hash = (Get-FileHash -LiteralPath $asset.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
             "$hash  $($asset.Name)"
@@ -131,6 +221,6 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           $assets = @(Get-ChildItem -LiteralPath dist/release-assets -File | Sort-Object Name | Select-Object -ExpandProperty FullName)
-          if ($assets.Count -ne 4) { throw "Expected 4 release assets (zip, nupkg, oiplugin, SHA256SUMS.txt); found $($assets.Count)." }
+          if ($assets.Count -ne 5) { throw "Expected 5 release assets (zip, nupkg, oiplugin, marketplace draft, SHA256SUMS.txt); found $($assets.Count)." }
           gh release create "$env:GITHUB_REF_NAME" @assets --title "$env:GITHUB_REF_NAME" --generate-notes
           if ($LASTEXITCODE -ne 0) { throw 'GitHub Release creation failed.' }

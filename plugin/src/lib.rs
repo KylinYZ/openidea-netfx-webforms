@@ -5,6 +5,7 @@ pub mod scaffold;
 pub mod scanner;
 pub mod services;
 pub mod webforms_lang;
+pub mod webforms_providers;
 
 use openidea_plugin::host::{self, Project, Task};
 use openidea_plugin::project_view::{NativeNode, ProjectViewProvider, ProjectionNode};
@@ -35,6 +36,8 @@ pub struct WebFormsPlugin {
     running: BTreeMap<String, LaunchInfo>,
     selections: BTreeMap<String, String>,
     published_diagnostics: BTreeMap<String, BTreeSet<String>>,
+    debugger_version: Option<services::DebuggerVersion>,
+    editor_roots: BTreeMap<String, Vec<String>>,
     #[cfg(test)]
     build_wait: Option<fn(&host::Command, Option<&Project>, u32) -> Result<host::Chunk, Error>>,
     #[cfg(test)]
@@ -42,6 +45,14 @@ pub struct WebFormsPlugin {
 }
 
 impl WebFormsPlugin {
+    fn cache_editor_roots(&mut self, project: &Project) {
+        if let Ok(root) = project.root() {
+            let roots = project.find_files("**/*.csproj", 1_024).unwrap_or_default()
+                .into_iter().map(|path| directory(&path).to_owned()).collect();
+            self.editor_roots.insert(root, roots);
+        }
+    }
+
     fn scan(&mut self, project: &Project, force: bool) -> Result<WorkspaceScan, Error> {
         self.scan_with_task(project, force, None)
     }
@@ -265,6 +276,9 @@ impl Plugin for WebFormsPlugin {
         ] {
             host::subscribe(kind)?;
         }
+        for project in host::projects()? {
+            self.cache_editor_roots(&project);
+        }
         self.update_status();
         Ok(())
     }
@@ -318,10 +332,11 @@ impl Plugin for WebFormsPlugin {
                 host::open_editor(&target, None)?;
             }
             "attach-process" => {
-                services::attach(project.as_ref(), arg.and_then(|arg| arg.parse().ok()))?
+                services::attach(self, project.as_ref(), arg.and_then(|arg| arg.parse().ok()))?
             }
             "health-check" => services::health_command(self, project.as_ref())?,
             "open-panel" => host::reveal_view(services::PANEL)?,
+            "debugger-upgrade-guide" => host::open_url(services::RELEASES_URL)?,
             "open-console-url" => {
                 let key = command_argument(arg, &["key"])
                     .filter(|key| key.starts_with("site:") || key.starts_with("running:"))
@@ -414,6 +429,7 @@ impl Plugin for WebFormsPlugin {
                                 project.root().ok().as_deref() == Some(root.as_str())
                             }) && let Ok(scan) = self.scan(&project, false)
                             {
+                                self.cache_editor_roots(&project);
                                 services::post_scan(&scan).ok();
                             }
                             refresh = true;
@@ -423,6 +439,7 @@ impl Plugin for WebFormsPlugin {
                 Event::ProjectClosed(root) => {
                     self.scans.remove(root);
                     self.environments.remove(root);
+                    self.editor_roots.remove(root);
                     self.selections.remove(root);
                     self.prepared.retain(|_, run| run.root != *root);
                     self.running.retain(|_, run| run.root != *root);
@@ -560,7 +577,30 @@ impl RunAnything for WebFormsPlugin {
 }
 
 impl ExecutionConfigurations for WebFormsPlugin {
-    fn execution_configurations(&mut self, _root: &str) -> Vec<PluginExecutionConfiguration> {
+    fn execution_configurations(&mut self, root: &str) -> Vec<PluginExecutionConfiguration> {
+        if !self.editor_roots.contains_key(root) && let Some(project) = host::project_of(root) {
+            self.cache_editor_roots(&project);
+        }
+        let cached = self.scans.get(root).is_some_and(|scan| {
+            !scan.projects.is_empty() || !scan.solutions.is_empty()
+        });
+        let detected = cached || host::project_of(root).is_some_and(|project| {
+            [
+                "**/*.csproj",
+                "**/*.sln",
+                "**/Web.config",
+                "**/web.config",
+            ]
+            .iter()
+            .any(|pattern| {
+                project
+                    .find_files(pattern, 1)
+                    .is_ok_and(|files| !files.is_empty())
+            })
+        });
+        if !detected {
+            return Vec::new();
+        }
         vec![PluginExecutionConfiguration {
             launch: PluginLaunchConfiguration {
                 config: PluginRunConfiguration {
@@ -585,7 +625,9 @@ openidea_plugin::register_plugin!(
     details,
     project_view,
     run_anything,
-    execution_configurations
+    execution_configurations,
+    providers,
+    diagnostics
 );
 
 #[cfg(all(test, not(target_arch = "wasm32")))]

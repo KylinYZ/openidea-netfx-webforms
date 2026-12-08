@@ -5,7 +5,7 @@ use openidea_plugin::details::{Details, Pane, Tab};
 use openidea_plugin::host::{self, Command, Project};
 use openidea_plugin::views::{Body, Button, TreeItem, View, ViewEvent, Viewport, Views};
 use openidea_plugin::{
-    ConsoleLinkRule, ConsoleRule, ContentTab, Error, Invocation, NotificationLevel, PickItem,
+    ConsoleLinkRule, ConsoleRule, ContentTab, Error, Invocation, NotificationAction, NotificationLevel, PickItem,
     RunConfigDraft, StatusItem,
 };
 use serde_json::{Value, json};
@@ -13,6 +13,58 @@ use std::fmt::Write;
 
 pub const SERVICES: &str = "iis-express-services";
 pub const PANEL: &str = "webforms-panel";
+pub const RELEASES_URL: &str = "https://github.com/KylinYZ/openidea-netfx-webforms/releases";
+pub const MIN_NETFXDBG_VERSION: (u32, u32, u32) = (0, 4, 0);
+pub type DebuggerVersion = Result<(u32, u32, u32), String>;
+
+pub fn parse_debugger_version(output: &str) -> Option<(u32, u32, u32)> {
+    let mut words = output.trim_start_matches('\u{feff}').split_whitespace();
+    if words.next()? != "netfxdbg" {
+        return None;
+    }
+    let version = words.next()?;
+    let mut parts = version.split('.');
+    let result = (
+        parts.next()?.parse().ok()?,
+        parts.next()?.parse().ok()?,
+        parts.next()?.parse().ok()?,
+    );
+    (parts.next().is_none() && words.next().is_none()).then_some(result)
+}
+
+pub fn check_debugger_version(output: Option<&str>) -> DebuggerVersion {
+    match output.and_then(parse_debugger_version) {
+        Some(version) if version >= MIN_NETFXDBG_VERSION => Ok(version),
+        Some((major, minor, patch)) => Err(format!("netfxdbg {major}.{minor}.{patch} requires an upgrade to 0.4.0 or later.")),
+        None => Err("netfxdbg is missing, failed, or returned an invalid version. Install netfxdbg 0.4.0 or later.".into()),
+    }
+}
+
+pub fn ensure_debugger_version(plugin: &mut WebFormsPlugin, project: Option<&Project>) -> Result<(), Error> {
+    if plugin.debugger_version.is_none() {
+        let output = match host::run_command(&Command::new("netfxdbg").args(["--version"]), project, None) {
+            Err(Error::Cancelled) => return Err(Error::Cancelled),
+            result => result.ok().filter(|output| output.status == Some(0)),
+        };
+        let result = check_debugger_version(output.as_ref().map(|output| output.stdout.as_str()));
+        if let Err(error) = &result {
+            let guidance = format!("{error}\nRun debugger/scripts/install-local.ps1 or download {RELEASES_URL}, then restart OpenIDEA.\n");
+            let _ = host::output_append("WebForms", &guidance);
+            let _ = host::output_reveal("WebForms");
+            let _ = host::notify_with_actions(
+                NotificationLevel::Warning,
+                "netfxdbg update required",
+                &guidance,
+                &[
+                    NotificationAction::new("查看升级说明", "debugger-upgrade-guide"),
+                    NotificationAction::new("打开面板", "open-panel"),
+                ],
+            );
+        }
+        plugin.debugger_version = Some(result);
+    }
+    plugin.debugger_version.as_ref().unwrap().as_ref().map(|_| ()).map_err(|message| Error::Failed(message.clone()))
+}
 
 pub fn console_link_rules() -> Vec<ConsoleLinkRule> {
     [
@@ -110,6 +162,7 @@ pub fn health(
     project: Option<&Project>,
     force: bool,
 ) -> Result<Value, Error> {
+    ensure_debugger_version(plugin, project)?;
     let key = project.map(Project::root).transpose()?.unwrap_or_default();
     if !force && let Some(env) = plugin.environments.get(&key) {
         return Ok(env.clone());
@@ -122,6 +175,9 @@ pub fn health(
         if object.get(field).and_then(Value::as_array).is_none() {
             object.insert(field.into(), json!([]));
         }
+    }
+    if let Some(Ok((major, minor, patch))) = plugin.debugger_version {
+        object.insert("netfxdbgVersion".into(), json!(format!("{major}.{minor}.{patch}")));
     }
     plugin.environments.insert(key, env.clone());
     Ok(env)
@@ -184,6 +240,9 @@ pub(crate) fn health_report(env: &Value, scan: Option<&WorkspaceScan>) -> (Conte
         };
         writeln!(report, "- {label}{web_targets}").unwrap();
     }
+    if !env["msbuilds"].as_array().is_some_and(|builds| builds.iter().any(|build| build["hasWebTargets"] == true)) {
+        report.push_str("\nIn Visual Studio Installer, select the ASP.NET and web development workload (ASP.NET 和 Web 开发) to install Microsoft.WebApplication.targets.\n");
+    }
 
     report.push_str("\n## IIS Express\n\n");
     let iis = [
@@ -229,6 +288,15 @@ pub(crate) fn health_report(env: &Value, scan: Option<&WorkspaceScan>) -> (Conte
         "workspace. This report checks discovery and prerequisites reported by netfxdbg. ",
         "Roslyn startup and solution loading are not probed.\n\n",
     ));
+    let (build_host, sdk10) = roslyn_readiness(env);
+    writeln!(report, "- **BuildHost-net472** — {}", if build_host { "Detected" } else { "Not detected" }).unwrap();
+    writeln!(report, "- **.NET 10 SDK** — {}", if sdk10 { "Detected" } else { "Not detected" }).unwrap();
+    if !build_host || !sdk10 {
+        report.push_str("In OpenIDEA, open Settings → Languages and frameworks → Language servers (设置 → 语言和框架 → 语言服务器), install Roslyn, and install the .NET 10 SDK.\n");
+    }
+    if let Some(path) = env["roslyn"]["buildHostNet472Path"].as_str() {
+        writeln!(report, "- BuildHost — `{path}`").unwrap();
+    }
     match scan {
         Some(scan) if !scan.solutions.is_empty() => {
             for solution in &scan.solutions {
@@ -255,6 +323,15 @@ pub(crate) fn health_report(env: &Value, scan: Option<&WorkspaceScan>) -> (Conte
                 None => "x86 (default)",
             };
             writeln!(report, "- **{}** — {framework}, {bitness}", project.name).unwrap();
+            if let Some(version) = project.target_framework.as_deref()
+                && !framework_installed(env, version)
+            {
+                writeln!(report, "  - Missing {version} reference assemblies. Install the {version} Targeting Pack or add Microsoft.NETFramework.ReferenceAssemblies.net{} to this project.", version.trim_start_matches(['v', 'V']).replace('.', "")).unwrap();
+            }
+            let architecture = usize::from(project.use_64_bit_iis_express == Some(true));
+            if iis[architecture].is_none() {
+                writeln!(report, "  - Required IIS Express {} executable is missing. Install IIS Express with this architecture or change the project IIS Express bitness.", ["x86", "x64"][architecture]).unwrap();
+            }
             if let Some(warning) = &project.before_build_warning {
                 writeln!(report, "  - {warning}").unwrap();
             }
@@ -311,20 +388,51 @@ pub(crate) fn health_report(env: &Value, scan: Option<&WorkspaceScan>) -> (Conte
 }
 
 fn processes(project: Option<&Project>) -> Result<Value, Error> {
-    let value = cli_json(project, &["ps", "--json"])?;
+    let mut value = cli_json(project, &["ps", "--json"])?;
     if !value.is_array() {
         return Err(Error::Failed(
             "netfxdbg ps did not return a process list.".into(),
         ));
     }
+    sort_processes(value.as_array_mut().unwrap());
     Ok(value)
 }
 
-pub fn attach(project: Option<&Project>, pid: Option<u64>) -> Result<(), Error> {
+pub fn sort_processes(rows: &mut [Value]) {
+    let key = |row: &Value| {
+        let name = row["name"].as_str().unwrap_or_default().to_ascii_lowercase();
+        let priority = match name.trim_end_matches(".exe") {
+            "iisexpress" => 0,
+            "w3wp" => 1,
+            _ => 2,
+        };
+        (priority, row["site"].as_str().unwrap_or_default().to_ascii_lowercase(), name, row["pid"].as_u64().unwrap_or_default())
+    };
+    rows.sort_by_cached_key(key);
+}
+
+pub fn framework_installed(env: &Value, version: &str) -> bool {
+    env["frameworks"].as_array().filter(|versions| !versions.is_empty()).or_else(|| env["referenceAssemblies"].as_array()).into_iter().flatten().any(|entry| {
+        let installed = entry.as_str().or_else(|| entry["version"].as_str()).unwrap_or_default();
+        installed.trim_start_matches(['v', 'V']).eq_ignore_ascii_case(version.trim_start_matches(['v', 'V']))
+    })
+}
+
+pub fn roslyn_readiness(env: &Value) -> (bool, bool) {
+    (
+        env["roslyn"]["buildHostNet472Found"].as_bool() == Some(true),
+        env["roslyn"]["dotnetSdks"].as_array().is_some_and(|sdks| {
+            sdks.iter().any(|sdk| sdk.as_str().is_some_and(|version| version.starts_with("10.")))
+        }),
+    )
+}
+
+pub fn attach(plugin: &mut WebFormsPlugin, project: Option<&Project>, pid: Option<u64>) -> Result<(), Error> {
     let valid_pid = |pid: u64| (1..=u64::from(u32::MAX)).contains(&pid);
     if pid.is_some_and(|pid| !valid_pid(pid)) {
         return Err(Error::Failed("Invalid process ID.".into()));
     }
+    ensure_debugger_version(plugin, project)?;
     let rows = {
         let task = host::begin_task("Discovering IIS Express processes…", true);
         task.report(0, None, Some("Listing processes…"));
@@ -668,7 +776,7 @@ fn panel(
                 task.report(0, None, Some("Checking WebForms environment…"));
                 let env = match health(plugin, project, false) {
                     Err(Error::Cancelled) => return Err(Error::Cancelled),
-                    result => result.ok(),
+                    result => Some(result.unwrap_or_else(|error| json!({"debuggerError": error.to_string()}))),
                 };
                 task.report(1, None, Some("Listing processes…"));
                 let processes = match processes(project) {
@@ -744,6 +852,7 @@ fn panel(
             "build-solution" => plugin.build_solution(
                 project.ok_or_else(|| Error::NotFound("Open a WebForms workspace first.".into()))?, None),
             "attach-pid" => attach(
+                plugin,
                 project,
                 Some(
                     message["pid"]

@@ -30,6 +30,15 @@
     'Not detected': '未检测到',
     'Not reported': '未报告',
     Detected: '已检测到',
+    'netfxdbg version': 'netfxdbg 版本',
+    'Roslyn BuildHost-net472': 'Roslyn BuildHost-net472',
+    '.NET SDKs': '.NET SDK',
+    'Install netfxdbg 0.4.0 or later using debugger/scripts/install-local.ps1, then restart OpenIDEA.': '请运行 debugger/scripts/install-local.ps1 安装 netfxdbg 0.4.0 或更新版本，然后重启 OpenIDEA。',
+    'In Visual Studio Installer, select ASP.NET and web development.': '请在 Visual Studio Installer 中勾选「ASP.NET 和 Web 开发」。',
+    'Install Roslyn in OpenIDEA Settings → Languages and frameworks → Language servers, and install the .NET 10 SDK.': '请在 OpenIDEA「设置 → 语言和框架 → 语言服务器」安装 Roslyn，并安装 .NET 10 SDK。',
+    'Missing targeting pack': '缺少目标框架包',
+    'Install the matching Targeting Pack or': '请安装对应的 Targeting Pack，或添加',
+    'Required IIS Express executable is missing': '缺少项目所需的 IIS Express 程序',
     'Waiting for workspace data…': '正在等待工作区数据…',
     'No WebForms projects found. Scan the workspace after opening a solution directory.': '未发现 WebForms 项目。打开解决方案目录后扫描工作区。',
     'No sites found in applicationhost.config.': '未在 applicationhost.config 中发现站点。',
@@ -207,10 +216,13 @@
     }
     const summary = element('dl', '', 'health-list');
     const rows = [
+      ['netfxdbg version', env.netfxdbgVersion],
       ['Visual Studio MSBuild', env.msbuilds],
       ['IIS Express x86', env.iisExpressX86 ?? env.iisExpress?.x86],
       ['IIS Express x64', env.iisExpressX64 ?? env.iisExpress?.x64],
       ['.NET Framework 4.x Reference Assemblies', env.referenceAssemblies ?? env.frameworks],
+      ['Roslyn BuildHost-net472', env.roslyn?.buildHostNet472Found ? (env.roslyn.buildHostNet472Path || true) : false],
+      ['.NET SDKs', env.roslyn?.dotnetSdks],
     ];
     for (const [title, value] of rows) {
       const items = (Array.isArray(value) ? value : [value]).map(toolText).filter(Boolean);
@@ -221,7 +233,30 @@
       definition.append(values);
       summary.append(element('dt', tr(title)), definition);
     }
-    node.replaceChildren(summary);
+    const issues = [];
+    if (env.debuggerError) issues.push(env.debuggerError);
+    if (!env.netfxdbgVersion) issues.push(tr('Install netfxdbg 0.4.0 or later using debugger/scripts/install-local.ps1, then restart OpenIDEA.'));
+    if (!list(env.msbuilds).some((build) => build.hasWebTargets === true)) {
+      issues.push(tr('In Visual Studio Installer, select ASP.NET and web development.'));
+    }
+    if (!env.roslyn?.buildHostNet472Found || !list(env.roslyn?.dotnetSdks).some((sdk) => /^10\./.test(sdk))) {
+      issues.push(tr('Install Roslyn in OpenIDEA Settings → Languages and frameworks → Language servers, and install the .NET 10 SDK.'));
+    }
+    const installedFrameworks = list(env.frameworks).length ? env.frameworks : env.referenceAssemblies;
+    const frameworks = list(installedFrameworks).map((entry) => text(typeof entry === 'string' ? entry : entry.version).replace(/^v/i, '').toLowerCase());
+    for (const project of list(snapshot.projects)) {
+      const version = text(project.targetFramework).replace(/^v/i, '');
+      const name = text(project.name);
+      if (version && !frameworks.includes(version.toLowerCase())) {
+        issues.push(`${name} — ${tr('Missing targeting pack')} v${version}. ${tr('Install the matching Targeting Pack or')} Microsoft.NETFramework.ReferenceAssemblies.net${version.replaceAll('.', '')}.`);
+      }
+      const x64 = enabled(project.use64BitIisExpress);
+      const executable = x64 ? (env.iisExpressX64 ?? env.iisExpress?.x64) : (env.iisExpressX86 ?? env.iisExpress?.x86);
+      if (!toolText(executable)) issues.push(`${name} — ${tr('Required IIS Express executable is missing')} (${x64 ? 'x64' : 'x86'}).`);
+    }
+    const warnings = element('ul');
+    warnings.append(...issues.map((issue) => element('li', issue, 'meta')));
+    node.replaceChildren(summary, warnings);
   }
 
   function render() {

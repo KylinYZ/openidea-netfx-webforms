@@ -34,6 +34,16 @@ jobs:
         run: dotnet build debugger/NetFxDbg.slnx --nologo -warnaserror
       - name: Test debugger
         run: dotnet test debugger/NetFxDbg.slnx --no-build --verbosity normal
+      - name: Verify debugger version
+        run: |
+          [xml]$project = Get-Content -LiteralPath debugger/src/NetFxDbg.Cli/NetFxDbg.Cli.csproj -Raw
+          $versions = @($project.SelectNodes('/Project/PropertyGroup/Version'))
+          if ($versions.Count -ne 1) { throw 'Expected one CLI project version.' }
+          $version = $versions[0].InnerText
+          $actual = & ./debugger/src/NetFxDbg.Cli/bin/Debug/net8.0/netfxdbg.exe --version
+          if ($LASTEXITCODE -ne 0 -or "$actual".Trim() -ne "netfxdbg $version") {
+            throw "Debugger version does not match the project version $version."
+          }
       - name: Verify no leftover IIS Express
         if: always()
         run: |
@@ -84,3 +94,18 @@ jobs:
         run: ./plugin/scripts/build.ps1
       - name: Check plugin
         run: openidea-plugin check plugin
+      - name: Pack and check plugin archive
+        run: |
+          $manifest = (Get-Content -LiteralPath plugin/plugin.toml -Raw) -split '(?m)^[ \t]*\[', 2 | Select-Object -First 1
+          $values = @{}
+          foreach ($field in @('id', 'version')) {
+            $matches = [regex]::Matches($manifest, "(?m)^$field\s*=\s*`"([^`"]+)`"\s*(?:#.*)?$")
+            if ($matches.Count -ne 1) { throw "Expected one plugin $field." }
+            $values[$field] = $matches[0].Groups[1].Value
+          }
+          New-Item -ItemType Directory -Path dist -Force | Out-Null
+          $archive = "dist/$($values.id)-$($values.version).oiplugin"
+          openidea-plugin pack plugin --out $archive
+          if ($LASTEXITCODE -ne 0) { throw 'Plugin packaging failed.' }
+          openidea-plugin check $archive
+          if ($LASTEXITCODE -ne 0) { throw 'Packed plugin validation failed.' }

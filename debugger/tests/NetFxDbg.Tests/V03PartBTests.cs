@@ -53,6 +53,15 @@ public sealed class V03PartBTests(BuiltFixtures fixtures) : IClassFixture<BuiltF
             ["customDictionary[\"ANSWER\"]"] = "42", ["customNames[\"KEY\"]"] = "\"custom\"", ["customHashtable[\"ANSWER\"]"] = "42",
             ["names[0]"] = "\"one,two\"", ["names[\"absent\"]"] = "null", ["names[\"empty\"]"] = "\"\"", ["names[\"null\"]"] = "null",
             ["table.Rows[0][\"Name\"]"] = "\"First\"", ["table.Rows[1][\"Amount\"]"] = "84", ["row[1]"] = "42",
+            ["insensitiveTable.Rows[0][\"id\"]"] = "2", ["insensitiveTable.Rows[0][\"customername\"]"] = "\"Two\"",
+            ["insensitiveTable.Rows[0][\"ID\"]"] = "2", ["insensitiveTable.Rows[0][\"CustomerName\"]"] = "\"Two\"",
+            ["timestamp.ToString()"] = Local("timestampText").Text("value")!, ["timestamp.Date.Year"] = "2024",
+            ["identifier.ToString()"] = "\"01234567-89ab-cdef-0123-456789abcdef\"",
+            ["point.ToString()"] = "\"Point(4, 2)\"", ["point.Sum"] = "6", ["point.X + point.Y"] = "6",
+            ["point.Sum + point.Sum"] = "12", ["timestamp.Year + timestamp.Year"] = "4048",
+            ["boxedTimestamp.ToString()"] = Local("timestampText").Text("value")!, ["boxedTimestamp.Year"] = "2024",
+            ["boxedIdentifier.ToString()"] = "\"01234567-89ab-cdef-0123-456789abcdef\"",
+            ["boxedPoint.ToString()"] = "\"Point(4, 2)\"", ["boxedPoint.Sum"] = "6",
             ["table.Rows.Count + table.Columns.Count"] = "5", ["data.Tables.Count"] = "1", ["large[149]"] = "149",
             ["list.Count == 2 && array.Length == 2"] = "true", ["1 + 2 * 3"] = "7", ["(1 + 2) * 3"] = "9",
             ["7 / 2"] = "3", ["7 % 2"] = "1", ["-2 + +4"] = "2", ["!false && 42 >= 42 && 42 <= 43 && 1 < 2 && 2 > 1"] = "true",
@@ -77,6 +86,19 @@ public sealed class V03PartBTests(BuiltFixtures fixtures) : IClassFixture<BuiltF
             var response = await dap.Request("evaluate", new { frameId, expression = item.Key, context = "watch" });
             Assert.True(item.Value == response.Text("result"), $"{item.Key} expected {item.Value}, got {response.GetRawText()}");
         }
+        foreach (var expression in new[] { "timestamp.ToString()", "point.ToString()", "point.Sum" })
+        {
+            var first = (await dap.Request("evaluate", new { frameId, expression, context = "watch" })).Text("result");
+            var second = (await dap.Request("evaluate", new { frameId, expression, context = "watch" })).Text("result");
+            Assert.Equal(first, second);
+        }
+        Assert.Equal(Local("timestampText").Text("value"), (await dap.Request("evaluate", new { frameId, expression = "timestamp.ToString()", context = "watch" })).Text("result"));
+        Assert.Equal("\"Point(4, 2)\"", (await dap.Request("evaluate", new { frameId, expression = "point.ToString()", context = "watch" })).Text("result"));
+        Assert.Equal("6", (await dap.Request("evaluate", new { frameId, expression = "point.Sum", context = "watch" })).Text("result"));
+        var wrongCase = await dap.RequestRaw("evaluate", new { frameId, expression = "sensitiveTable.Rows[0][\"id\"]", context = "watch" });
+        Assert.False(wrongCase.Flag("success")); Assert.Contains("Column not found", wrongCase.Text("message"));
+        Assert.Equal("1", (await dap.Request("evaluate", new { frameId, expression = "sensitiveTable.Rows[0][\"ID\"]", context = "watch" })).Text("result"));
+        Assert.Equal("\"One\"", (await dap.Request("evaluate", new { frameId, expression = "sensitiveTable.Rows[0][\"CustomerName\"]", context = "watch" })).Text("result"));
         var thrown = await dap.RequestRaw("evaluate", new { frameId, expression = "obj.Throws" });
         Assert.False(thrown.Flag("success")); Assert.Contains("threw", thrown.Text("message"));
         var timer = Stopwatch.StartNew();

@@ -55,8 +55,40 @@ public sealed class IterationOneTests : IClassFixture<BuiltFixtures>
         Assert.Contains("v4.5", _fixtures.EnvironmentInfo.Frameworks);
         Assert.Contains("v4.8", _fixtures.EnvironmentInfo.Frameworks);
         using var json = JsonDocument.Parse(JsonSerializer.Serialize(_fixtures.EnvironmentInfo));
-        Assert.Equal(new[] { "msbuilds", "iisExpress", "frameworks" }, json.RootElement.EnumerateObject().Select(property => property.Name));
+        Assert.Equal(new[] { "msbuilds", "iisExpress", "frameworks", "roslyn" }, json.RootElement.EnumerateObject().Select(property => property.Name));
         Assert.True(json.RootElement.GetProperty("msbuilds")[0].GetProperty("hasWebTargets").GetBoolean());
+        var roslyn = json.RootElement.GetProperty("roslyn");
+        Assert.Equal(new[] { "serverPath", "buildHostNet472Path", "buildHostNet472Found", "dotnetSdks" }, roslyn.EnumerateObject().Select(property => property.Name));
+        Assert.Equal(_fixtures.EnvironmentInfo.Roslyn!.BuildHostNet472Path != null, roslyn.GetProperty("buildHostNet472Found").GetBoolean());
+        Assert.Equal(JsonValueKind.Array, roslyn.GetProperty("dotnetSdks").ValueKind);
+    }
+
+    [Fact]
+    public void DiscoverRoslynLocatesNestedFilesAndSdkVersions()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "netfxdbg-roslyn-" + Guid.NewGuid().ToString("N"));
+        var sdkRoot = Path.Combine(root, "sdks");
+        var toolRoot = Path.Combine(root, "tools");
+        try
+        {
+            Directory.CreateDirectory(Path.Combine(root, "tool", ".store", "package", "1.0", "package.win-x64", "1.0", "tools", "net10.0", "win-x64", "BuildHost-net472"));
+            Directory.CreateDirectory(Path.Combine(sdkRoot, "8.0.100"));
+            Directory.CreateDirectory(Path.Combine(sdkRoot, "10.0.100-preview.1"));
+            Directory.CreateDirectory(Path.Combine(toolRoot));
+            File.WriteAllText(Path.Combine(root, "tool", ".store", "package", "1.0", "package.win-x64", "1.0", "tools", "net10.0", "win-x64", "BuildHost-net472", "Microsoft.CodeAnalysis.Workspaces.MSBuild.BuildHost.exe"), "");
+            File.WriteAllText(Path.Combine(toolRoot, "roslyn-language-server.cmd"), "");
+            File.WriteAllText(Path.Combine(sdkRoot, "ignored.txt"), "");
+            var roslyn = EnvironmentDiscovery.DiscoverRoslyn(root, toolRoot, sdkRoot);
+            Assert.Equal(Path.Combine(toolRoot, "roslyn-language-server.cmd"), roslyn.ServerPath);
+            Assert.True(roslyn.BuildHostNet472Found);
+            Assert.Contains("BuildHost-net472", roslyn.BuildHostNet472Path);
+            Assert.Equal(new[] { "8.0.100", "10.0.100-preview.1" }, roslyn.DotnetSdks);
+            var missing = EnvironmentDiscovery.DiscoverRoslyn(Path.Combine(root, "absent"), toolRoot, Path.Combine(root, "absent-sdk"));
+            Assert.False(missing.BuildHostNet472Found);
+            Assert.Null(missing.BuildHostNet472Path);
+            Assert.Empty(missing.DotnetSdks);
+        }
+        finally { Directory.Delete(root, true); }
     }
 
     [Fact]

@@ -19,6 +19,15 @@ public sealed class EvalSample
     public override string ToString() { return "EvalSample preview"; }
 }
 
+public struct Point
+{
+    public int X;
+    public int Y;
+    public Point(int x, int y) { X = x; Y = y; }
+    public int Sum { get { return X + Y; } }
+    public override string ToString() { return $"Point({X}, {Y})"; }
+}
+
 public sealed class CountingComparer : StringComparer
 {
     public int Calls;
@@ -41,6 +50,21 @@ public static class PartBFixture
         table.Rows.Add("Last", 84, 10);
         table.Rows.RemoveAt(1);
         var row = table.Rows[0];
+        var sensitiveTable = new DataTable("Sensitive") { CaseSensitive = true };
+        sensitiveTable.Columns.Add("ID", typeof(int));
+        sensitiveTable.Columns.Add("CustomerName", typeof(string));
+        sensitiveTable.Rows.Add(1, "One");
+        var insensitiveTable = new DataTable("Insensitive");
+        insensitiveTable.Columns.Add("ID", typeof(int));
+        insensitiveTable.Columns.Add("CustomerName", typeof(string));
+        insensitiveTable.Rows.Add(2, "Two");
+        var timestamp = new DateTime(2024, 1, 2, 3, 4, 5, DateTimeKind.Utc);
+        var timestampText = timestamp.ToString();
+        var identifier = new Guid("0123456789abcdef0123456789abcdef");
+        var point = new Point(4, 2);
+        object boxedTimestamp = timestamp;
+        object boxedIdentifier = identifier;
+        object boxedPoint = point;
         var data = new DataSet("SampleData"); data.Tables.Add(table);
         var list = new List<int> { 42, 84 };
         var emptyDictionary = new Dictionary<string, int>();
@@ -79,7 +103,10 @@ public static class PartBFixture
         workerStop.Set();
         if (!worker.Join(2000) || workerTicks <= before) throw new InvalidOperationException("Worker debug state was not restored.");
         workerStop.Dispose(); workerReady.Dispose();
-        GC.KeepAlive(new object[] { table, row, data, list, ilist, dictionary, numbers, hashtable, names, large, obj, missing, array, offset, emptyDictionary, emptyTable, collection, insensitiveDictionary, ordinalNames, comparer, customDictionary, customNames, customHashtable });
+        if (timestamp != new DateTime(2024, 1, 2, 3, 4, 5, DateTimeKind.Utc) || identifier != new Guid("0123456789abcdef0123456789abcdef") || point.X != 4 || point.Y != 2
+            || (DateTime)boxedTimestamp != timestamp || (Guid)boxedIdentifier != identifier || ((Point)boxedPoint).Sum != point.Sum)
+            throw new InvalidOperationException("Function evaluation changed value-type storage.");
+        GC.KeepAlive(new object[] { table, row, data, list, ilist, dictionary, numbers, hashtable, names, large, obj, missing, array, offset, emptyDictionary, emptyTable, collection, insensitiveDictionary, ordinalNames, comparer, customDictionary, customNames, customHashtable, sensitiveTable, insensitiveTable, timestamp, timestampText, identifier, point, boxedTimestamp, boxedIdentifier, boxedPoint });
         return 7;
     }
 }

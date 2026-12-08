@@ -29,8 +29,14 @@ public sealed class ProcessDiscovery
             }
             catch (Exception error) when (error is System.ComponentModel.Win32Exception or InvalidOperationException or NotSupportedException) { }
         }
-        return result.OrderBy(process => process.Pid).ToArray();
+        return Sort(result);
     }
+    public static IReadOnlyList<ProcessInfo> Sort(IEnumerable<ProcessInfo> processes) => processes
+        .OrderBy(process => process.Name.Equals("iisexpress.exe", StringComparison.OrdinalIgnoreCase) ? 0
+            : process.Name.Equals("w3wp.exe", StringComparison.OrdinalIgnoreCase) ? 1 : 2)
+        .ThenBy(process => process.Site ?? process.Name, StringComparer.OrdinalIgnoreCase)
+        .ThenBy(process => process.Name, StringComparer.OrdinalIgnoreCase)
+        .ThenBy(process => process.Pid).ToArray();
     private static bool HasDesktopClr(Process process) { try { return process.Modules.Cast<ProcessModule>().Any(module => module.ModuleName.Equals("clr.dll", StringComparison.OrdinalIgnoreCase) || module.ModuleName.Equals("mscorwks.dll", StringComparison.OrdinalIgnoreCase)); } catch (Exception error) when (error is System.ComponentModel.Win32Exception or InvalidOperationException or NotSupportedException) { return false; } }
     public static string? ParseSite(string? command)
     {

@@ -6,7 +6,7 @@
 
 Develop, build, run, and debug **.NET Framework 4.5–4.8 ASP.NET WebForms** on Windows with OpenIDEA. This project combines the MIT-licensed `netfxdbg` debugger with the `kylinyz.netfx-webforms` plugin.
 
-当前版本为插件 `0.2.0` 与调试工具 `netfxdbg 0.3.0`。 / Current versions are plugin `0.2.0` and `netfxdbg 0.3.0`.
+当前版本为插件 `0.3.0` 与调试工具 `netfxdbg 0.4.0`。 / Current versions are plugin `0.3.0` and `netfxdbg 0.4.0`.
 
 ## 功能 / Features
 
@@ -18,7 +18,9 @@ Develop, build, run, and debug **.NET Framework 4.5–4.8 ASP.NET WebForms** on 
 - **变量和表达式 / Variables and expressions**：可展开 `DataTable`、`DataRow`、`DataSet`、列表、字典、`Hashtable` 与 `NameValueCollection`，并通过 `Raw View` 查看底层字段。监视与条件断点支持属性、索引器、`ToString()` 和常用运算符，目标代码求值达到 2 秒后请求中止。 / Expand common collections and ADO.NET types with a Raw View for backing fields. Watches and conditional breakpoints support properties, indexers, `ToString()`, and common operators. The debugger requests an abort after a two-second target evaluation budget.
 - **附加 / Attach**：从 WebForms 面板按 PID 附加 `iisexpress.exe` 或 `w3wp.exe`，进程列表显示可用的应用池和管理员权限提示。默认分离保留进程。 / Attach by PID from the WebForms panel. The process list shows app pool and elevation information when available. Detach preserves the target by default.
 - **内联断点与异常 / Inline breakpoints and exceptions**：支持 `.aspx` 内联代码断点、首次抛出与用户代码未处理两种异常筛选、`exceptionInfo` 和 Just My Code。 / Supports inline ASPX breakpoints, first-chance and user-unhandled exception filters, `exceptionInfo`, and Just My Code.
-- **WebForms 编辑 / Editing**：语法支持、标记/代码隐藏/Designer 切换及 Project View 文件嵌套。 / WebForms syntax, markup/code-behind/designer navigation and Project View file nesting.
+- **WebForms 编辑 / Editing**：指令、服务器控件及事件处理方法补全，事件方法与关联文件路径跳转，实时 `WF001`–`WF005` 静态诊断，标记/代码隐藏/Designer 切换及 Project View 文件嵌套。 / Directive, server-control and event-handler completions, handler/path definitions, live `WF001`–`WF005` diagnostics, companion navigation and file nesting.
+- **环境体检 / Environment health**：按项目目标核对 Framework 引用程序集、Web targets、IIS Express 位数、Roslyn `BuildHost-net472` 和 .NET SDK，并检查 `netfxdbg >= 0.4.0`。 / Check targeting packs, Web targets, IIS Express architecture, Roslyn BuildHost, installed SDKs and the minimum debugger version.
+- **调试边界兼容 / Debugger refinements**：DataRow 列名按精确匹配和表的大小写规则求值，支持 `DateTime`、`Guid` 及自定义 struct 的方法和属性求值。附加列表优先显示 IIS Express 与 IIS 工作进程，附加配置按 .NET 工作区过滤。 / Case-aware DataRow lookup, struct method/property evaluation, IIS process priority and .NET workspace attach filtering.
 
 ## 双模块架构 / Architecture
 
@@ -36,7 +38,7 @@ OpenIDEA v0.1.58+ (plugin API ^1.21)
 | `debugger/` | `netfxdbg` CLI、DAP 分发和 x86/x64 调试引擎 / CLI, DAP dispatcher and engines | C# / .NET 8 / MIT |
 | `plugin/` | `kylinyz.netfx-webforms` 编辑、项目树、运行配置 / Editing, project view and run configurations | Rust / `wasm32-wasip2` / OpenIDEA API `^1.21` / MIT |
 | `dist/netfxdbg/` | 可复制的完整 Release 工具 / Complete portable Release bundle | framework-dependent |
-| `dist/nupkg/` | 本地 Global Tool 安装包 / Local Global Tool package | `netfxdbg.0.3.0.nupkg` |
+| `dist/nupkg/` | 本地 Global Tool 安装包 / Local Global Tool package | `netfxdbg.<version>.nupkg` |
 
 ## 前置条件 / Prerequisites
 
@@ -55,14 +57,14 @@ OpenIDEA v0.1.58+ (plugin API ^1.21)
    pwsh -File debugger/scripts/install-local.ps1
    ```
 
-   脚本以 Release、`--self-contained false` 发布，检查两个引擎，更新以下专用目录，再通过 `dotnet tool` 安装本地 0.3.0 包。可用 `-SkipOpenIdeaTools`、`-SkipGlobalTool` 跳过对应安装目标。 / The installer publishes Release, validates both engines, refreshes the dedicated directories below, and installs the local 0.3.0 package through `dotnet tool`. Optional switches skip either installation destination.
+   脚本以 Release、`--self-contained false` 发布，检查两个引擎，更新专用目录，再通过 `dotnet tool` 安装清单中的本地版本。可用 `-SkipOpenIdeaTools`、`-SkipGlobalTool` 跳过对应安装目标。 / The installer publishes Release, validates both engines, refreshes the dedicated directories, and installs the manifest-defined local package through `dotnet tool`. Optional switches skip either installation destination.
 
    | 位置 / Location | 用途 / Purpose |
    | --- | --- |
    | `dist/netfxdbg/` | Release 发布目录 / Release staging |
    | `%LOCALAPPDATA%\ai.l0ng.openidea\tools\netfxdbg\bin\` | OpenIDEA 完整工具目录 / OpenIDEA bundle |
    | `%USERPROFILE%\.dotnet\tools\netfxdbg.exe` | PATH 上的 Global Tool shim / Global Tool shim on PATH |
-   | `%USERPROFILE%\.dotnet\tools\.store\netfxdbg\0.3.0\netfxdbg\0.3.0\tools\net8.0\any\` | CLI 和两个引擎的实际包内容 / Actual CLI and engine payload |
+   | `%USERPROFILE%\.dotnet\tools\.store\netfxdbg\<version>\netfxdbg\<version>\tools\net8.0\any\` | CLI 和两个引擎的实际包内容 / Actual CLI and engine payload |
 
    请确保 `%USERPROFILE%\.dotnet\tools` 在 PATH 中；安装脚本会检查命令是否直接解析到该 shim。OpenIDEA 已启动时，更新 PATH 后须重启。 / Ensure the tools directory is on PATH. The installer checks shim resolution. Restart OpenIDEA after changing PATH.
 
@@ -72,7 +74,7 @@ OpenIDEA v0.1.58+ (plugin API ^1.21)
    openidea-plugin link ./plugin
    ```
 
-   或在 OpenIDEA Plugins UI 安装已打包的 `dist/kylinyz.netfx-webforms-0.2.0.oiplugin`。开发链接需要先构建插件，见下文。更新已链接的插件后，点击 **从磁盘重新加载**。 / Alternatively, install the packed archive through OpenIDEA Plugins UI. Build the plugin before linking a development checkout. Reload a linked plugin from disk after updating it.
+   或在 OpenIDEA Plugins UI 安装与 `plugin.toml` 版本一致的 `dist/<plugin-id>-<version>.oiplugin`。开发链接需要先构建插件，见下文。更新已链接的插件后，点击 **从磁盘重新加载**。 / Alternatively, install the packed archive whose name matches `plugin.toml` through OpenIDEA Plugins UI. Build the plugin before linking a development checkout. Reload a linked plugin from disk after updating it.
 
 3. 批准唯一的进程执行权限 `process:netfxdbg`，运行 **WebForms: Scan & Add IIS Express Configurations**，检查站点路径后点击 **Run** 或 **Debug**。插件还声明基础权限 `project.read`、`storage`、`events`，可选权限见下文。 / Approve the sole process execution permission, run the scan command, review site paths, and choose Run or Debug. Base capabilities are also declared as described below.
 
@@ -92,9 +94,9 @@ pwsh -File ./scripts/register-sln-menu.ps1 -Uninstall
 
 | 命令 / Command | 用途 / Purpose |
 | --- | --- |
-| `netfxdbg --version` | 输出 `netfxdbg 0.3.0` / Print version |
+| `netfxdbg --version` | 输出清单中的版本 / Print the manifest-defined version |
 | `netfxdbg --interpreter=vscode` | 启动 stdio DAP；使用 Content-Length 消息帧 / Start framed stdio DAP |
-| `netfxdbg env --json` | 枚举 `msbuilds`、`iisExpress.{x86,x64}`、`frameworks` / Discover installed tools |
+| `netfxdbg env --json` | 枚举 `msbuilds`、`iisExpress.{x86,x64}`、`frameworks` 和 Roslyn 探测结果 / Discover installed tools and Roslyn components |
 | `netfxdbg build --project C:\Projects\Web\Web.csproj --mode safe --config Debug` | 支持 `.csproj` 或 `.sln`，模式为 `safe`、`full`、`clean`、`rebuild` / Accepts `.csproj` or `.sln` with safe, full, clean, and rebuild modes |
 | `netfxdbg run --bitness x64 --path C:\Projects\Web --port 8080 --clr v4.0` | 启动目录站点；Ctrl+C 停止 / Run a directory site; stop with Ctrl+C |
 | `netfxdbg run --bitness x86 --config C:\Projects\Web\.vs\config\applicationhost.config --site Web --clr v4.0` | 按配置和站点运行 / Run a configured site |
@@ -132,8 +134,12 @@ if ($LASTEXITCODE -ne 0) { throw 'Rust tests failed' }
 ./plugin/scripts/build.ps1
 openidea-plugin check ./plugin
 if ($LASTEXITCODE -ne 0) { throw 'Plugin validation failed' }
-$archive = './dist/kylinyz.netfx-webforms-0.2.0.oiplugin'
 New-Item -ItemType Directory -Path ./dist -Force | Out-Null
+$manifest = Get-Content -LiteralPath ./plugin/plugin.toml -Raw
+$pluginId = [regex]::Match($manifest, '(?m)^id\s*=\s*"([^"]+)"').Groups[1].Value
+$pluginVersion = [regex]::Match($manifest, '(?m)^version\s*=\s*"([^"]+)"').Groups[1].Value
+if (-not $pluginId -or -not $pluginVersion) { throw 'Unable to read plugin id/version' }
+$archive = "./dist/$pluginId-$pluginVersion.oiplugin"
 openidea-plugin pack ./plugin --out $archive
 if ($LASTEXITCODE -ne 0) { throw 'Plugin packaging failed' }
 openidea-plugin check $archive
@@ -144,15 +150,9 @@ if ($LASTEXITCODE -ne 0) { throw 'Packed plugin validation failed' }
 
 社区市场仓库：[l0ng-ai/openidea-plugins](https://github.com/l0ng-ai/openidea-plugins)。遵循其当前贡献说明提交插件条目；本地打包不等于已提交或已获市场收录。 / Follow the marketplace repository's current contribution instructions. Local packaging does not imply submission or acceptance.
 
-1. 执行上述测试、`openidea-plugin check` 和 `openidea-plugin pack`，确认清单版本、API 兼容范围及权限理由准确。 / Validate tests, manifest compatibility, versions and capability reasons.
-2. 将完整的 `dist/netfxdbg/` 目录打成 Release ZIP，保留 `engines/x86/`、`engines/x64/`；与 `.oiplugin`、可选本地 `.nupkg` 一并上传到项目 GitHub Release。不要只上传 CLI EXE。 / Publish a ZIP of the complete CLI bundle, the plugin archive and optionally the local tool package to your project's GitHub Release.
-3. 在仓库根目录核对上传前 SHA-256，并将实际下载 URL、版本和校验和按市场当前格式提交 PR。 / Calculate SHA-256 and submit actual download URLs, versions and checksums using the marketplace's current format.
+完整流程、签名密钥保管、Tag 发布、市场 PR 和可选 NuGet 发布见 [docs/PUBLISHING.md](docs/PUBLISHING.md)。 / See [docs/PUBLISHING.md](docs/PUBLISHING.md) for key management, tag publication, marketplace PRs and optional NuGet publishing.
 
-   ```powershell
-   Get-FileHash -Algorithm SHA256 -LiteralPath ./dist/kylinyz.netfx-webforms-0.2.0.oiplugin
-   Get-FileHash -Algorithm SHA256 -LiteralPath ./dist/nupkg/netfxdbg.0.3.0.nupkg
-   # Also hash the final CLI ZIP using its actual release filename.
-   ```
+Release 工作流动态解析清单版本，可选用 `OPENIDEA_SIGNING_KEY` 签名，并自动生成市场登记草稿与 `SHA256SUMS.txt`。未配置签名 Secret 时会回退为无签名打包。 / The release workflow resolves manifest versions, optionally signs with `OPENIDEA_SIGNING_KEY`, and generates a marketplace draft and checksums. Without the signing secret it falls back to an unsigned archive.
 
 ## 已知限制 / Known limitations
 

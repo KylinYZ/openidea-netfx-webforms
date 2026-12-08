@@ -66,7 +66,9 @@ public sealed partial class ClrDebugSession
         CorDebugValue result;
         CorDebugValue Hold(CorDebugValue value)
         {
-            var handle = VariableInspector.Unwrap(value).As<CorDebugHeapValue>().CreateHandle(CorDebugHandleType.HANDLE_STRONG);
+            while (value.Raw is ICorDebugReferenceValue) value = value.As<CorDebugReferenceValue>().Dereference();
+            if (value.Raw is not ICorDebugHeapValue) return value;
+            var handle = value.As<CorDebugHeapValue>().CreateHandle(CorDebugHandleType.HANDLE_STRONG);
             held.Add(handle); return handle;
         }
         try

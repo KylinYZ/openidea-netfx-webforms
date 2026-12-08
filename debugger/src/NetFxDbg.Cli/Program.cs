@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Reflection;
 using System.Text.Json;
 using NetFxDbg.Core;
 using NetFxDbg.Cli;
@@ -18,7 +19,7 @@ try
             netfxdbg --version | --help
             """); return 0;
     }
-    if (args.SequenceEqual(new[] { "--version" })) { Console.WriteLine("netfxdbg 0.3.0"); return 0; }
+    if (args.SequenceEqual(new[] { "--version" })) { Console.WriteLine($"netfxdbg {typeof(Program).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()!.InformationalVersion.Split('+')[0]}"); return 0; }
     if (args[0] == "attach") { Console.Error.WriteLine("attach is intended for DAP launch via netfxdbg --interpreter=vscode; use program=netfxdbg and args=[attach, --pid, <PID>]."); return 1; }
     if (args.SequenceEqual(new[] { "env", "--json" })) { Console.WriteLine(JsonSerializer.Serialize(new EnvironmentDiscovery().Discover())); return 0; }
     if (args.SequenceEqual(new[] { "ps", "--json" })) { Console.WriteLine(JsonSerializer.Serialize(new ProcessDiscovery().List())); return 0; }
