@@ -76,7 +76,12 @@ public sealed partial class ClrDebugSession
             var target = Hold(receiver.Target);
             foreach (var other in RequireProcess().Threads.Where(other => other.Id != thread.Id))
             {
-                _savedThreadStates.Add((other, other.DebugState)); other.DebugState = CorDebugThreadState.THREAD_SUSPEND;
+                _savedThreadStates.Add((other, other.DebugState));
+                try { other.DebugState = CorDebugThreadState.THREAD_SUSPEND; }
+                catch (COMException error) when (error.HResult == unchecked((int)HRESULT.CORDBG_E_BAD_THREAD_STATE))
+                {
+                    _savedThreadStates.RemoveAt(_savedThreadStates.Count - 1);
+                }
             }
             var values = new List<CorDebugValue> { target };
             foreach (var argument in arguments)
@@ -211,6 +216,10 @@ public sealed partial class ClrDebugSession
         {
             var state = _savedThreadStates[index];
             try { state.Thread.DebugState = state.State; _savedThreadStates.RemoveAt(index); }
+            catch (COMException error) when (error.HResult == unchecked((int)HRESULT.CORDBG_E_BAD_THREAD_STATE))
+            {
+                _savedThreadStates.RemoveAt(index);
+            }
             catch (COMException error)
             {
                 if (_exited) { _savedThreadStates.RemoveAt(index); continue; }
