@@ -185,15 +185,18 @@ jobs:
         run: |
           $name = "$env:PLUGIN_ID-$env:PLUGIN_VERSION.oiplugin"
           $hash = (Get-FileHash -LiteralPath "dist/release-assets/$name" -Algorithm SHA256).Hash.ToLowerInvariant()
-          $url = "https://github.com/$env:GITHUB_REPOSITORY/releases/download/$env:RELEASE_TAG/$name"
+          $repository = "https://github.com/$env:GITHUB_REPOSITORY"
+          $package = "$repository/releases/download/$env:RELEASE_TAG/$name"
           $draft = @(
             '# Registration draft. Review against the current community registry schema.',
             '# Signed packages require a separately registered publisher public key.',
-            "id = `"$env:PLUGIN_ID`"",
+            "repository = `"$repository`"",
+            'suggest = ["*.sln", "*.csproj", "Web.config"]',
+            '',
+            '[[versions]]',
             "version = `"$env:PLUGIN_VERSION`"",
-            "url = `"$url`"",
-            "sha256 = `"$hash`"",
-            'suggest = ["*.sln", "*.csproj", "Web.config"]'
+            "package = `"$package`"",
+            "sha256 = `"$hash`""
           )
           $draft | Set-Content -LiteralPath "dist/release-assets/$env:PLUGIN_ID.marketplace.toml" -Encoding utf8NoBOM
           Write-Host "Marketplace draft targets $env:RELEASE_TAG. Manual builds require a matching published GitHub Release before submission."

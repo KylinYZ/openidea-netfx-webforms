@@ -6,7 +6,7 @@
 
 Develop, build, run, and debug **.NET Framework 4.5–4.8 ASP.NET WebForms** on Windows with OpenIDEA. This project combines the MIT-licensed `netfxdbg` debugger with the `kylinyz.netfx-webforms` plugin.
 
-当前版本为插件 `0.3.0` 与调试工具 `netfxdbg 0.4.0`。 / Current versions are plugin `0.3.0` and `netfxdbg 0.4.0`.
+当前版本为插件 `0.3.0` 与调试工具 `netfxdbg 0.4.1`。 / Current versions are plugin `0.3.0` and `netfxdbg 0.4.1`.
 
 ## 功能 / Features
 
@@ -76,7 +76,7 @@ OpenIDEA v0.1.58+ (plugin API ^1.21)
 
    或在 OpenIDEA Plugins UI 安装与 `plugin.toml` 版本一致的 `dist/<plugin-id>-<version>.oiplugin`。开发链接需要先构建插件，见下文。更新已链接的插件后，点击 **从磁盘重新加载**。 / Alternatively, install the packed archive whose name matches `plugin.toml` through OpenIDEA Plugins UI. Build the plugin before linking a development checkout. Reload a linked plugin from disk after updating it.
 
-3. 批准唯一的进程执行权限 `process:netfxdbg`，运行 **WebForms: Scan & Add IIS Express Configurations**，检查站点路径后点击 **Run** 或 **Debug**。插件还声明基础权限 `project.read`、`storage`、`events`，可选权限见下文。 / Approve the sole process execution permission, run the scan command, review site paths, and choose Run or Debug. Base capabilities are also declared as described below.
+3. 批准 `process:netfxdbg`，在 WebForms 面板点 **扫描工作区 → 编辑运行配置**。新增或选中 **ASP.NET Web Forms（IIS Express）** 配置，选择 Web 项目，填写端口并保存，再点击 **运行** 或 **调试**。 / Approve `process:netfxdbg`, then scan the workspace and open **Edit Run Configurations** from the WebForms panel. Add or select an **ASP.NET Web Forms (IIS Express)** configuration, select the project, enter a port, and save before running or debugging. [中文验收手册](docs/TESTING-zh-CN.md)
 
 ### 资源管理器菜单 / Explorer menu
 

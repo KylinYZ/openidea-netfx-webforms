@@ -6,8 +6,11 @@
 - 新增 WF001–WF005 编辑时诊断，检查 runat、重复 ID、缺失处理方法、服务端块闭合及引用文件。模板和字段标签按非控件处理。
 - 非 .NET 工作区过滤附加配置，附加列表按 IIS Express、IIS 工作进程和其他托管进程排序。
 - 环境检查核对每个项目的目标框架包、WebApplication.targets、IIS Express 位数、Roslyn BuildHost-net472 与 .NET 10 SDK，并在面板展示补齐指引。
-- 会话内缓存 netfxdbg 版本检查，要求 0.4.0 或更新版本，缺失或过旧时提供升级通知和操作入口。
-- 对应 netfxdbg 0.4.0 的 DataRow 大小写匹配、值类型 func-eval、进程排序和 Roslyn 环境探测。
+- 扫描工作区后可从原生运行配置编辑器选择 Web 项目并设置 IIS Express；配置不再由扫描过程自动创建或覆盖。
+- 环境与 Roslyn 体检提供中文报告。仅缓存已通过的 netfxdbg 版本，探测失败后可在同一会话重试。
+- 运行配置启用自动打开浏览器时，调试会在 IIS Express 就绪且 DAP 完成配置后打开起始网址。
+- 要求 netfxdbg 0.4.0 或更高版本；0.4.1 增加调试启动后的浏览器就绪检测与打开功能。
+- DataRow 列名按表的大小写规则匹配，值类型支持 func-eval，附加进程排序并改进 Roslyn 环境探测。
 
 ## 0.2.0
 
