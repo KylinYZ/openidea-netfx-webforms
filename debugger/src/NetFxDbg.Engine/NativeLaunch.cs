@@ -31,7 +31,7 @@ internal sealed class NativeLaunch : IDisposable
         if (!SetHandleInformation(read, 1, 0)) { CloseHandle(read); CloseHandle(write); throw new Win32Exception(); }
         return new FileStream(new SafeFileHandle(read, true), FileAccess.Read, 4096, false);
     }
-    public CorDebugProcess Start(CorDebug debugger, DebugLaunch launch, JobObjectProcessHost job, Action<string, string> output)
+    public CorDebugProcess Start(CorDebug debugger, DebugLaunch launch, JobObjectProcessHost job, Action<string, string> output, IisExpressBrowser? browser)
     {
         var startup = new STARTUPINFOW {
             cb = Marshal.SizeOf<STARTUPINFOW>(), dwFlags = STARTF.STARTF_USESTDHANDLES,
@@ -52,15 +52,21 @@ internal sealed class NativeLaunch : IDisposable
         finally
         {
             CloseWriters();
-            _ = Task.Run(() => Pump(_stdout, "stdout", output));
-            _ = Task.Run(() => Pump(_stderr, "stderr", output));
+            _ = Task.Run(() => Pump(_stdout, "stdout", output, browser));
+            _ = Task.Run(() => Pump(_stderr, "stderr", output, null));
         }
     }
-    private static async Task Pump(Stream stream, string category, Action<string, string> output)
+    private static async Task Pump(Stream stream, string category, Action<string, string> output, IisExpressBrowser? browser)
     {
         try
         {
             using var reader = new StreamReader(stream);
+            if (browser != null)
+            {
+                await browser.RelayOutputAsync(reader, text => output(category, text));
+                browser.Finish(stopped: false);
+                return;
+            }
             var buffer = new char[2048];
             int count;
             while ((count = await reader.ReadAsync(buffer)) > 0) output(category, new string(buffer, 0, count));

@@ -31,7 +31,7 @@ NuGet 使用标准全局包缓存，无需设置 `DOTNET_CLI_HOME` 或 `NUGET_PA
 
 ## Release 安装与 Global Tool
 
-在仓库根目录执行 `pwsh -File debugger/scripts/install-local.ps1`，或在本目录执行 `pwsh -File scripts/install-local.ps1`。脚本以 Release 发布到 `dist/netfxdbg/`，更新 `%LOCALAPPDATA%\ai.l0ng.openidea\tools\netfxdbg\bin\`，并将 `dist/nupkg/netfxdbg.0.4.0.nupkg` 通过 `dotnet tool` 安装到 `%USERPROFILE%\.dotnet\tools\`。包版本从 CLI 项目的 `Version` 读取。支持 `-SkipOpenIdeaTools` 和 `-SkipGlobalTool`；清理仅针对专用暂存及安装目录，不删除 `dist/` 根目录的插件包。
+在仓库根目录执行 `pwsh -File debugger/scripts/install-local.ps1`，或在本目录执行 `pwsh -File scripts/install-local.ps1`。脚本以 Release 发布到 `dist/netfxdbg/`，更新 `%LOCALAPPDATA%\ai.l0ng.openidea\tools\netfxdbg\bin\`，并将 `dist/nupkg/netfxdbg.<版本>.nupkg` 通过 `dotnet tool` 安装到 `%USERPROFILE%\.dotnet\tools\`。包版本从 CLI 项目的 `Version` 读取。支持 `-SkipOpenIdeaTools` 和 `-SkipGlobalTool`；清理仅针对专用暂存及安装目录，不删除 `dist/` 根目录的插件包。
 
 `dotnet publish -c Release` 和 `dotnet pack -c Release` 会将两个架构引擎分别放入发布目录的 `engines/x86/`、`engines/x64/`。Global Tool 包内对应 `tools/net8.0/any/engines/`；安装后 CLI 通过 `.store` 中的 `AppContext.BaseDirectory` 找到引擎。不要把 DLL 散放在 `.dotnet/tools/`，也不要手工创建 shim。本地安装不依赖 NuGet.org 上已发布的同名包。
 
@@ -47,7 +47,8 @@ $cli = (Get-Command netfxdbg -CommandType Application -ErrorAction Stop).Source
 $previousCli = $env:NETFXDBG_TEST_CLI
 try {
     $version = & $cli --version
-    if ($LASTEXITCODE -ne 0 -or "$version".Trim() -ne 'netfxdbg 0.4.0') { throw 'Installed CLI version mismatch' }
+    $expectedVersion = ([xml](Get-Content -LiteralPath 'debugger/src/NetFxDbg.Cli/NetFxDbg.Cli.csproj' -Raw)).Project.PropertyGroup.Version
+    if ($LASTEXITCODE -ne 0 -or "$version".Trim() -ne "netfxdbg $expectedVersion") { throw 'Installed CLI version mismatch' }
     & $cli env --json
     if ($LASTEXITCODE -ne 0) { throw 'Installed environment discovery failed' }
     & $cli ps --json

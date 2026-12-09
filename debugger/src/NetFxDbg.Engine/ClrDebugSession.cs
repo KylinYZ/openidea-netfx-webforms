@@ -33,6 +33,7 @@ public sealed partial class ClrDebugSession : IDisposable
     internal CorDebugProcess? Process;
     private JobObjectProcessHost? _job;
     private NativeLaunch? _nativeLaunch;
+    private IisExpressBrowser? _browser;
     private System.Diagnostics.Process? _nativeProcess;
     internal string[] SymbolSearchPaths = [];
     private bool _isAttach, _disposed, _exited;
@@ -74,6 +75,7 @@ public sealed partial class ClrDebugSession : IDisposable
             case "attach": Attach(args); return new { };
             case "configurationDone":
                 lock (Gate) { Configured = true; if (Paused && StoppedThread == null) Resume(); }
+                _browser?.ConfigurationDone();
                 return new { };
             case "setBreakpoints": return SetBreakpoints(args);
             case "setExceptionBreakpoints":
@@ -148,9 +150,11 @@ public sealed partial class ClrDebugSession : IDisposable
         var actual = Environment.Is64BitProcess ? TargetBitness.X64 : TargetBitness.X86;
         if (actual != launch.Bitness) throw new ArgumentException("Launch target does not match engine bitness.");
         SymbolSearchPaths = launch.SymbolSearchPaths;
+        if (launch.BrowserUrl is { } url)
+            _browser = new IisExpressBrowser(url, message => Output("stderr", message + Environment.NewLine));
         InitializeDebugger();
         _job = new(); _nativeLaunch = new();
-        try { Process = _nativeLaunch.Start(_debugger!, launch, _job, Output); }
+        try { Process = _nativeLaunch.Start(_debugger!, launch, _job, Output, _browser); }
         catch { Shutdown(true); throw; }
         _nativeProcess = System.Diagnostics.Process.GetProcessById(Process.Id);
         _ = _nativeProcess.Handle;
@@ -477,6 +481,7 @@ public sealed partial class ClrDebugSession : IDisposable
     }
     private void Shutdown(bool terminate)
     {
+        _browser?.Finish(stopped: true);
         var process = Process;
         if (process != null && !_exited)
         {

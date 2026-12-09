@@ -4,7 +4,10 @@ using System.Xml.Linq;
 
 namespace NetFxDbg.Core;
 
-public sealed record DebugLaunch(string Program, string[] Arguments, string WorkingDirectory, string[] SymbolSearchPaths, TargetBitness Bitness);
+public sealed record DebugLaunch(string Program, string[] Arguments, string WorkingDirectory, string[] SymbolSearchPaths, TargetBitness Bitness)
+{
+    public Uri? BrowserUrl { get; init; }
+}
 public static class LaunchOptions
 {
     public static Dictionary<string, string> Parse(string[] args)
@@ -63,12 +66,14 @@ public static class LaunchOptions
         var cwd = SecurityValidator.ExistingDirectory(string.IsNullOrWhiteSpace(rawCwd) ? Environment.CurrentDirectory : rawCwd);
         var bitness = DetermineBitness(args, false);
         var symbols = args.Strings("symbolSearchPaths").Select(SecurityValidator.Canonicalize).ToList();
+        Uri? browserUrl = null;
         if (IsWrapper(program))
         {
             if (argv.FirstOrDefault() != "run") throw new ArgumentException("Wrapper launch requires run.");
             var options = Parse(argv[1..]);
             var run = ResolveRun(options, cwd);
             program = run.Program; argv = run.Arguments; symbols.AddRange(run.SymbolSearchPaths);
+            browserUrl = run.BrowserUrl;
         }
         else if (Path.GetFileName(program).Equals("iisexpress.exe", StringComparison.OrdinalIgnoreCase))
         {
@@ -97,11 +102,12 @@ public static class LaunchOptions
         }
         if (Directory.Exists(Path.Combine(cwd, "bin"))) symbols.Add(Path.Combine(cwd, "bin"));
         symbols.Add(Path.GetDirectoryName(program)!);
-        return new(program, argv, cwd, symbols.Distinct(StringComparer.OrdinalIgnoreCase).ToArray(), bitness);
+        return new(program, argv, cwd, symbols.Distinct(StringComparer.OrdinalIgnoreCase).ToArray(), bitness) { BrowserUrl = browserUrl };
     }
     public static DebugLaunch ResolveRun(Dictionary<string, string> options, string? cwd = null)
     {
-        if (options.Keys.Except(new[] { "bitness", "config", "site", "path", "port", "clr" }).Any()) throw new ArgumentException("Unknown run option.");
+        if (options.Keys.Except(new[] { "bitness", "config", "site", "path", "port", "clr", "browser-url" }).Any()) throw new ArgumentException("Unknown run option.");
+        var browserUrl = options.TryGetValue("browser-url", out var url) ? ParseBrowserUrl(url) : null;
         var bitness = ParseBitness(options.GetValueOrDefault("bitness") ?? throw new ArgumentException("--bitness required."));
         var env = new EnvironmentDiscovery().Discover();
         var program = SecurityValidator.ValidateIisExpressPath((bitness == TargetBitness.X86 ? env.IisExpress.X86 : env.IisExpress.X64) ?? throw new FileNotFoundException("IIS Express not installed."), bitness);
@@ -122,7 +128,15 @@ public static class LaunchOptions
             dirs = [path]; argv = [$"/path:{path}", $"/port:{p}", "/clr:v4.0"];
         }
         else throw new ArgumentException("Specify --config/--site or --path/--port.");
-        return new(program, argv, cwd ?? Environment.CurrentDirectory, dirs.Select(p => Path.Combine(p, "bin")).ToArray(), bitness);
+        return new(program, argv, cwd ?? Environment.CurrentDirectory, dirs.Select(p => Path.Combine(p, "bin")).ToArray(), bitness) { BrowserUrl = browserUrl };
+    }
+    public static Uri ParseBrowserUrl(string value)
+    {
+        if (value.Any(character => char.IsControl(character) || char.IsWhiteSpace(character) || character == '\\') ||
+            !Uri.TryCreate(value, UriKind.Absolute, out var url) ||
+            url.Scheme is not ("http" or "https") || url.Host.Length == 0 || url.UserInfo.Length != 0)
+            throw new ArgumentException("浏览器起始网址必须是有效的 HTTP 或 HTTPS 网址，且不能包含登录凭据。");
+        return url;
     }
     private static string[] ConfigDirectories(string config, string site)
     {

@@ -238,7 +238,7 @@ public sealed class IterationTwoTests : IClassFixture<BuiltFixtures>
         Assert.Empty(apphost.RootElement.GetProperty("sites").EnumerateArray());
         Assert.Empty(apphost.RootElement.GetProperty("configs").EnumerateArray());
         Assert.NotEmpty(await RunCli("build", "--project", Path.Combine(BuiltFixtures.Fixture("45"), "FixtureWebForms45.csproj"), "--mode", "safe"));
-        Assert.Equal("netfxdbg 0.4.0", (await RunCli("--version")).Trim()); Assert.Contains("--interpreter=vscode", await RunCli("--help"));
+        Assert.Equal("netfxdbg 0.4.1", (await RunCli("--version")).Trim()); Assert.Contains("--interpreter=vscode", await RunCli("--help"));
         foreach (var shell in new[] { Path.Combine(Environment.SystemDirectory, "cmd.exe"), Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe") })
             Assert.Throws<ArgumentException>(() => SecurityValidator.ValidateTargetExecutable(shell));
     }

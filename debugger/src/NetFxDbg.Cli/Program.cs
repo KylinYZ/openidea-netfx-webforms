@@ -13,7 +13,7 @@ try
             netfxdbg --interpreter=vscode
             netfxdbg env --json
             netfxdbg build --project <path> [--mode safe|full|clean|rebuild] [--config Debug|Release] [--msbuild <path>]
-            netfxdbg run --bitness <x86|x64> (--config <path> --site <name> | --path <dir> --port <port>) [--clr v4.0]
+            netfxdbg run --bitness <x86|x64> (--config <path> --site <name> | --path <dir> --port <port>) [--clr v4.0] [--browser-url <http(s) URL>]
             netfxdbg ps --json
             netfxdbg inspect-app-host --project-root <dir>
             netfxdbg --version | --help
@@ -37,19 +37,26 @@ try
             return result.ExitCode;
         case "run":
             var launch = LaunchOptions.ResolveRun(options);
+            var browser = launch.BrowserUrl is { } url ? new IisExpressBrowser(url, Console.Error.WriteLine) : null;
             using (var job = new JobObjectProcessHost())
             using (var process = new Process { StartInfo = new ProcessStartInfo(launch.Program) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true } })
             {
                 foreach (var argument in launch.Arguments) process.StartInfo.ArgumentList.Add(argument);
-                ConsoleCancelEventHandler cancel = (_, e) => { e.Cancel = true; job.Kill(); };
+                ConsoleCancelEventHandler cancel = (_, e) => { e.Cancel = true; browser?.Finish(stopped: true); job.Kill(); };
                 EventHandler exit = (_, _) => job.Dispose();
                 Console.CancelKeyPress += cancel; AppDomain.CurrentDomain.ProcessExit += exit;
                 try {
                     process.Start();
                     try { job.AssignProcess(process); } catch { process.Kill(true); throw; }
-                    var output = process.StandardOutput.BaseStream.CopyToAsync(Console.OpenStandardOutput());
+                    browser?.ConfigurationDone();
+                    var output = browser == null
+                        ? process.StandardOutput.BaseStream.CopyToAsync(Console.OpenStandardOutput())
+                        : browser.RelayOutputAsync(process.StandardOutput, Console.Write);
                     var error = process.StandardError.BaseStream.CopyToAsync(Console.OpenStandardError());
-                    await process.WaitForExitAsync(); await Task.WhenAll(output, error); return process.ExitCode;
+                    await process.WaitForExitAsync();
+                    await Task.WhenAll(output, error);
+                    browser?.Finish(stopped: false);
+                    return process.ExitCode;
                 }
                 finally { Console.CancelKeyPress -= cancel; AppDomain.CurrentDomain.ProcessExit -= exit; }
             }
