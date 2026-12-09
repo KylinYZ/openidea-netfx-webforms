@@ -15,9 +15,26 @@ pub const SERVICES: &str = "iis-express-services";
 pub const PANEL: &str = "webforms-panel";
 pub const RELEASES_URL: &str = "https://github.com/KylinYZ/openidea-netfx-webforms/releases";
 pub const MIN_NETFXDBG_VERSION: (u32, u32, u32) = (0, 4, 0);
-pub type DebuggerVersion = Result<(u32, u32, u32), String>;
+pub const NETFXDBG_BROWSER_VERSION: DebuggerVersion = (0, 4, 1);
+pub type DebuggerVersion = (u32, u32, u32);
 
-pub fn parse_debugger_version(output: &str) -> Option<(u32, u32, u32)> {
+pub fn report_browser_error(error: &Error) {
+    let title = if is_chinese_locale() { "无法打开 IIS Express 站点" } else { "Could not open the IIS Express site" };
+    host::notify(NotificationLevel::Warning, title, &error.to_string());
+}
+
+pub(crate) fn is_chinese_locale() -> bool {
+    host::locale().split(['-', '_']).next().is_some_and(|language| language.eq_ignore_ascii_case("zh"))
+}
+
+#[derive(Debug)]
+pub(crate) enum DebuggerVersionIssue {
+    Unavailable,
+    TooOld(DebuggerVersion),
+    PermissionDenied,
+}
+
+pub fn parse_debugger_version(output: &str) -> Option<DebuggerVersion> {
     let mut words = output.trim_start_matches('\u{feff}').split_whitespace();
     if words.next()? != "netfxdbg" {
         return None;
@@ -32,38 +49,70 @@ pub fn parse_debugger_version(output: &str) -> Option<(u32, u32, u32)> {
     (parts.next().is_none() && words.next().is_none()).then_some(result)
 }
 
-pub fn check_debugger_version(output: Option<&str>) -> DebuggerVersion {
+pub(crate) fn check_debugger_version(output: Option<&str>) -> Result<DebuggerVersion, DebuggerVersionIssue> {
     match output.and_then(parse_debugger_version) {
         Some(version) if version >= MIN_NETFXDBG_VERSION => Ok(version),
-        Some((major, minor, patch)) => Err(format!("netfxdbg {major}.{minor}.{patch} requires an upgrade to 0.4.0 or later.")),
-        None => Err("netfxdbg is missing, failed, or returned an invalid version. Install netfxdbg 0.4.0 or later.".into()),
+        Some(version) => Err(DebuggerVersionIssue::TooOld(version)),
+        None => Err(DebuggerVersionIssue::Unavailable),
     }
 }
 
 pub fn ensure_debugger_version(plugin: &mut WebFormsPlugin, project: Option<&Project>) -> Result<(), Error> {
-    if plugin.debugger_version.is_none() {
-        let output = match host::run_command(&Command::new("netfxdbg").args(["--version"]), project, None) {
-            Err(Error::Cancelled) => return Err(Error::Cancelled),
-            result => result.ok().filter(|output| output.status == Some(0)),
-        };
-        let result = check_debugger_version(output.as_ref().map(|output| output.stdout.as_str()));
-        if let Err(error) = &result {
-            let guidance = format!("{error}\nRun debugger/scripts/install-local.ps1 or download {RELEASES_URL}, then restart OpenIDEA.\n");
-            let _ = host::output_append("WebForms", &guidance);
-            let _ = host::output_reveal("WebForms");
-            let _ = host::notify_with_actions(
-                NotificationLevel::Warning,
-                "netfxdbg update required",
-                &guidance,
-                &[
-                    NotificationAction::new("查看升级说明", "debugger-upgrade-guide"),
-                    NotificationAction::new("打开面板", "open-panel"),
-                ],
-            );
-        }
-        plugin.debugger_version = Some(result);
+    if plugin.debugger_version.is_some() {
+        return Ok(());
     }
-    plugin.debugger_version.as_ref().unwrap().as_ref().map(|_| ()).map_err(|message| Error::Failed(message.clone()))
+    let probe = match host::run_command(&Command::new("netfxdbg").args(["--version"]), project, None) {
+        Ok(output) if output.status == Some(0) => check_debugger_version(Some(&output.stdout)),
+        Err(Error::Cancelled) => return Err(Error::Cancelled),
+        Err(Error::Denied(_)) => Err(DebuggerVersionIssue::PermissionDenied),
+        _ => Err(DebuggerVersionIssue::Unavailable),
+    };
+    let issue = match probe {
+        Ok(version) => {
+            plugin.debugger_version = Some(version);
+            return Ok(());
+        }
+        Err(issue) => issue,
+    };
+
+    let chinese = is_chinese_locale();
+    let (title, upgrade_label, panel_label) = if chinese {
+        ("netfxdbg 未就绪", "查看升级说明", "打开面板")
+    } else {
+        ("netfxdbg is not ready", "View upgrade guide", "Open panel")
+    };
+    let reason = match (issue, chinese) {
+        (DebuggerVersionIssue::PermissionDenied, true) => "请在 OpenIDEA 的插件权限中允许 `process:netfxdbg`，然后重新运行 WebForms 体检。".into(),
+        (DebuggerVersionIssue::PermissionDenied, false) => "Allow `process:netfxdbg` in OpenIDEA's plugin permissions, then run the WebForms health check again.".into(),
+        (issue, chinese) => {
+            let reason = match (issue, chinese) {
+                (DebuggerVersionIssue::TooOld((major, minor, patch)), true) => format!("当前版本为 netfxdbg {major}.{minor}.{patch}。"),
+                (DebuggerVersionIssue::TooOld((major, minor, patch)), false) => format!("The installed version is netfxdbg {major}.{minor}.{patch}."),
+                (_, true) => "找不到 netfxdbg，或无法读取有效版本。".into(),
+                (_, false) => "netfxdbg is missing or did not report a valid version.".into(),
+            };
+            let (major, minor, patch) = MIN_NETFXDBG_VERSION;
+            if chinese {
+                format!("{reason}\n请运行 debugger/scripts/install-local.ps1，或从 {RELEASES_URL} 安装 netfxdbg {major}.{minor}.{patch} 或更高版本，然后重新运行 WebForms 体检。")
+            } else {
+                format!("{reason}\nRun debugger/scripts/install-local.ps1 or install netfxdbg {major}.{minor}.{patch} or later from {RELEASES_URL}, then run the WebForms health check again.")
+            }
+        }
+    };
+    let _ = host::output_append("WebForms", &format!("{reason}\n"));
+    if !plugin.debugger_version_notice_shown {
+        let _ = host::output_reveal("WebForms");
+        plugin.debugger_version_notice_shown = host::notify_with_actions(
+            NotificationLevel::Warning,
+            title,
+            &reason,
+            &[
+                NotificationAction::new(upgrade_label, "debugger-upgrade-guide"),
+                NotificationAction::new(panel_label, "open-panel"),
+            ],
+        ).is_ok();
+    }
+    Err(Error::Failed(reason))
 }
 
 pub fn console_link_rules() -> Vec<ConsoleLinkRule> {
@@ -176,7 +225,7 @@ pub fn health(
             object.insert(field.into(), json!([]));
         }
     }
-    if let Some(Ok((major, minor, patch))) = plugin.debugger_version {
+    if let Some((major, minor, patch)) = plugin.debugger_version {
         object.insert("netfxdbgVersion".into(), json!(format!("{major}.{minor}.{patch}")));
     }
     plugin.environments.insert(key, env.clone());
@@ -222,7 +271,17 @@ fn tool_label(value: &Value) -> Option<String> {
 }
 
 pub(crate) fn health_report(env: &Value, scan: Option<&WorkspaceScan>) -> (ContentTab, String) {
-    let mut report = String::from("# WebForms Health Check\n\n## Visual Studio MSBuild\n\n");
+    let chinese = is_chinese_locale();
+    let tr = |en: &'static str, zh: &'static str| if chinese { zh } else { en };
+    let detected = tr("Detected", "已检测到");
+    let missing = tr("Not detected", "未检测到");
+    let title = tr("WebForms Health Check", "WebForms 环境与 Roslyn 体检");
+    let mut report = format!("# {title}\n\n");
+    if let Some(version) = env["netfxdbgVersion"].as_str() {
+        let label = tr("netfxdbg version", "netfxdbg 版本");
+        writeln!(report, "- **{label}** — {version}\n").unwrap();
+    }
+    report.push_str("## Visual Studio MSBuild\n\n");
     let builds: Vec<_> = env["msbuilds"]
         .as_array()
         .into_iter()
@@ -230,18 +289,18 @@ pub(crate) fn health_report(env: &Value, scan: Option<&WorkspaceScan>) -> (Conte
         .filter_map(|entry| tool_label(entry).map(|label| (entry, label)))
         .collect();
     if builds.is_empty() {
-        report.push_str("Install Visual Studio or Build Tools with MSBuild and the Web development build tools.\n");
+        report.push_str(tr("Install Visual Studio or Build Tools with MSBuild and the Web development build tools.\n", "请安装 Visual Studio 或 Build Tools，并勾选 MSBuild 和 Web 开发生成工具。\n"));
     }
     for (entry, label) in &builds {
         let web_targets = match entry["hasWebTargets"].as_bool() {
-            Some(true) => " (Web Application targets detected)",
-            Some(false) => " (Web Application targets missing)",
+            Some(true) => tr(" (Web Application targets detected)", "（已检测到 Web 应用程序生成目标）"),
+            Some(false) => tr(" (Web Application targets missing)", "（缺少 Web 应用程序生成目标）"),
             None => "",
         };
         writeln!(report, "- {label}{web_targets}").unwrap();
     }
     if !env["msbuilds"].as_array().is_some_and(|builds| builds.iter().any(|build| build["hasWebTargets"] == true)) {
-        report.push_str("\nIn Visual Studio Installer, select the ASP.NET and web development workload (ASP.NET 和 Web 开发) to install Microsoft.WebApplication.targets.\n");
+        report.push_str(tr("\nIn Visual Studio Installer, select the ASP.NET and web development workload (ASP.NET 和 Web 开发) to install Microsoft.WebApplication.targets.\n", "\n请在 Visual Studio Installer 中勾选「ASP.NET 和 Web 开发」，安装 `Microsoft.WebApplication.targets`。\n"));
     }
 
     report.push_str("\n## IIS Express\n\n");
@@ -250,11 +309,11 @@ pub(crate) fn health_report(env: &Value, scan: Option<&WorkspaceScan>) -> (Conte
         tool_label(&env["iisExpressX64"]).or_else(|| tool_label(&env["iisExpress"]["x64"])),
     ];
     for (bitness, executable) in ["x86", "x64"].into_iter().zip(&iis) {
-        let status = executable.as_deref().unwrap_or("Executable not detected");
+        let status = executable.as_deref().unwrap_or(tr("Executable not detected", "未检测到可执行文件"));
         writeln!(report, "- **{bitness}** — {status}").unwrap();
     }
 
-    report.push_str("\n## .NET Framework 4.x Reference Assemblies\n\n");
+    report.push_str(tr("\n## .NET Framework 4.x Reference Assemblies\n\n", "\n## .NET Framework 4.x 引用程序集\n\n"));
     let frameworks: Vec<_> = env["referenceAssemblies"]
         .as_array()
         .or_else(|| env["frameworks"].as_array())
@@ -262,37 +321,42 @@ pub(crate) fn health_report(env: &Value, scan: Option<&WorkspaceScan>) -> (Conte
         .flatten()
         .filter_map(tool_label)
         .collect();
-    let detected = if frameworks.is_empty() {
-        "None detected. Install the targeting packs required by the project.".into()
+    let versions = if frameworks.is_empty() {
+        tr("None detected. Install the targeting packs required by the project.", "未检测到引用程序集。请安装项目所需的目标框架包。").into()
     } else {
         frameworks.join(", ")
     };
-    writeln!(report, "Detected versions — {detected}\n").unwrap();
+    let versions_label = tr("Detected versions", "检测到的版本");
+    writeln!(report, "{versions_label} — {versions}\n").unwrap();
     for version in ["v4.5", "v4.8"] {
         let status = if frameworks
             .iter()
             .any(|value| value.eq_ignore_ascii_case(version))
         {
-            "Detected"
+            detected
         } else {
-            "Not detected"
+            missing
         };
         writeln!(report, "- **{version}** — {status}").unwrap();
     }
 
-    report.push_str(concat!(
+    report.push_str(tr(concat!(
         "\n## Roslyn Language Server & `.sln` Readiness\n\n",
         "OpenIDEA's built-in `roslyn-language-server` uses `BuildHost-net472` for legacy ",
         "`.NET Framework` `.csproj` and `.sln` files. Install a .NET SDK and Visual Studio ",
         "MSBuild with the required targeting packs. OpenIDEA auto-loads a `.sln` in the ",
         "workspace. This report checks discovery and prerequisites reported by netfxdbg. ",
         "Roslyn startup and solution loading are not probed.\n\n",
-    ));
+    ), concat!(
+        "\n## Roslyn 语言服务器与解决方案环境\n\n",
+        "OpenIDEA 内置的 `roslyn-language-server` 通过 `BuildHost-net472` 读取传统 .NET Framework 项目。",
+        "以下结果来自 netfxdbg 的工具探测。Roslyn 能否启动并加载项目，请在 IDE 中打开 `.sln` 验证。\n\n",
+    )));
     let (build_host, sdk10) = roslyn_readiness(env);
-    writeln!(report, "- **BuildHost-net472** — {}", if build_host { "Detected" } else { "Not detected" }).unwrap();
-    writeln!(report, "- **.NET 10 SDK** — {}", if sdk10 { "Detected" } else { "Not detected" }).unwrap();
+    writeln!(report, "- **BuildHost-net472** — {}", if build_host { detected } else { missing }).unwrap();
+    writeln!(report, "- **.NET 10 SDK** — {}", if sdk10 { detected } else { missing }).unwrap();
     if !build_host || !sdk10 {
-        report.push_str("In OpenIDEA, open Settings → Languages and frameworks → Language servers (设置 → 语言和框架 → 语言服务器), install Roslyn, and install the .NET 10 SDK.\n");
+        report.push_str(tr("In OpenIDEA, open Settings → Languages and frameworks → Language servers (设置 → 语言和框架 → 语言服务器), install Roslyn, and install the .NET 10 SDK.\n", "请在 OpenIDEA「设置 → 语言和框架 → 语言服务器」安装 Roslyn，并安装 .NET 10 SDK。\n"));
     }
     if let Some(path) = env["roslyn"]["buildHostNet472Path"].as_str() {
         writeln!(report, "- BuildHost — `{path}`").unwrap();
@@ -303,47 +367,59 @@ pub(crate) fn health_report(env: &Value, scan: Option<&WorkspaceScan>) -> (Conte
                 writeln!(report, "- `{}`", solution.path).unwrap();
             }
         }
-        Some(_) => report.push_str("No `.sln` files detected in the workspace.\n"),
-        None => report.push_str("Open a workspace to check for `.sln` files.\n"),
+        Some(_) => report.push_str(tr("No `.sln` files detected in the workspace.\n", "工作区中未检测到 `.sln` 文件。\n")),
+        None => report.push_str(tr("Open a workspace to check for `.sln` files.\n", "请打开工作区以检查 `.sln` 文件。\n")),
     }
 
-    report.push_str("\n## Workspace WebForms Audit\n\n");
+    report.push_str(tr("\n## Workspace WebForms Audit\n\n", "\n## 工作区 WebForms 项目检查\n\n"));
     if let Some(scan) = scan {
         if scan.projects.is_empty() {
-            report.push_str("No WebForms projects detected.\n");
+            report.push_str(tr("No WebForms projects detected.\n", "未检测到 WebForms 项目。\n"));
         }
         for project in &scan.projects {
             let framework = project
                 .target_framework
                 .as_deref()
-                .unwrap_or("Framework unknown");
+                .unwrap_or(tr("Framework unknown", "目标框架未知"));
             let bitness = match project.use_64_bit_iis_express {
                 Some(true) => "x64",
                 Some(false) => "x86",
-                None => "x86 (default)",
+                None => tr("x86 (default)", "x86（默认）"),
             };
             writeln!(report, "- **{}** — {framework}, {bitness}", project.name).unwrap();
             if let Some(version) = project.target_framework.as_deref()
                 && !framework_installed(env, version)
             {
-                writeln!(report, "  - Missing {version} reference assemblies. Install the {version} Targeting Pack or add Microsoft.NETFramework.ReferenceAssemblies.net{} to this project.", version.trim_start_matches(['v', 'V']).replace('.', "")).unwrap();
+                let package = format!("Microsoft.NETFramework.ReferenceAssemblies.net{}", version.trim_start_matches(['v', 'V']).replace('.', ""));
+                if chinese {
+                    writeln!(report, "  - 缺少 {version} 引用程序集。请安装对应的目标框架包，或为项目添加 {package}。").unwrap();
+                } else {
+                    writeln!(report, "  - Missing {version} reference assemblies. Install the {version} Targeting Pack or add {package} to this project.").unwrap();
+                }
             }
             let architecture = usize::from(project.use_64_bit_iis_express == Some(true));
             if iis[architecture].is_none() {
-                writeln!(report, "  - Required IIS Express {} executable is missing. Install IIS Express with this architecture or change the project IIS Express bitness.", ["x86", "x64"][architecture]).unwrap();
+                let bitness = ["x86", "x64"][architecture];
+                if chinese {
+                    writeln!(report, "  - 缺少 IIS Express {bitness}。请安装对应位数，或调整项目的 IIS Express 位数设置。").unwrap();
+                } else {
+                    writeln!(report, "  - Required IIS Express {bitness} executable is missing. Install IIS Express with this architecture or change the project IIS Express bitness.").unwrap();
+                }
             }
             if let Some(warning) = &project.before_build_warning {
+                let warning = if chinese { "BeforeBuild 可能改写 Web.config。可使用安全编译跳过该步骤。" } else { warning };
                 writeln!(report, "  - {warning}").unwrap();
             }
         }
-        writeln!(
-            report,
-            "\nIIS Express sites detected — {}",
-            scan.sites.len()
-        )
-        .unwrap();
+        let sites_label = tr("IIS Express sites detected", "检测到的 IIS Express 站点");
+        writeln!(report, "\n{sites_label} — {}", scan.sites.len()).unwrap();
         for site in &scan.sites {
             if let Some(warning) = &site.mismatch_warning {
+                let warning = if chinese {
+                    format!("站点物理路径 `{}` 与项目目录不一致。请检查站点路径或使用「直接目录 + 端口」。", site.physical_path)
+                } else {
+                    warning.clone()
+                };
                 writeln!(
                     report,
                     "- **{}** (`{}`) — {warning}",
@@ -353,30 +429,31 @@ pub(crate) fn health_report(env: &Value, scan: Option<&WorkspaceScan>) -> (Conte
             }
         }
     } else {
-        report.push_str("Open a workspace to audit projects and `applicationhost.config` paths.\n");
+        report.push_str(tr("Open a workspace to audit projects and `applicationhost.config` paths.\n", "请打开工作区以检查项目和 `applicationhost.config` 路径。\n"));
     }
 
     let iis_count = iis.iter().flatten().count();
     let workspace = scan.map_or_else(
-        || "no workspace".into(),
+        || tr("no workspace", "未打开工作区").into(),
         |scan| {
-            format!(
-                "{} solution(s), {} WebForms project(s), {} IIS Express site(s)",
-                scan.solutions.len(),
-                scan.projects.len(),
-                scan.sites.len()
-            )
+            let (solutions, projects, sites) = (scan.solutions.len(), scan.projects.len(), scan.sites.len());
+            if chinese {
+                format!("{solutions} 个解决方案、{projects} 个 WebForms 项目、{sites} 个 IIS Express 站点")
+            } else {
+                format!("{solutions} solution(s), {projects} WebForms project(s), {sites} IIS Express site(s)")
+            }
         },
     );
-    let summary = format!(
-        "WebForms Health Check — {} MSBuild installation(s), {iis_count}/2 IIS Express executables, {} .NET Framework targeting pack(s), {workspace}.\n",
-        builds.len(),
-        frameworks.len(),
-    );
+    let (msbuilds, packs) = (builds.len(), frameworks.len());
+    let summary = if chinese {
+        format!("{title} — {msbuilds} 套 MSBuild、{iis_count}/2 个 IIS Express 可执行文件、{packs} 个 .NET Framework 目标框架包，{workspace}。\n")
+    } else {
+        format!("{title} — {msbuilds} MSBuild installation(s), {iis_count}/2 IIS Express executables, {packs} .NET Framework targeting pack(s), {workspace}.\n")
+    };
     (
         ContentTab {
             key: "webforms-health".into(),
-            title: "WebForms Health Check".into(),
+            title: title.into(),
             file_name: Some("webforms-health.md".into()),
             language: Some("markdown".into()),
             content: report,
@@ -759,6 +836,13 @@ pub fn post_scan(scan: &WorkspaceScan) -> Result<(), Error> {
     )
 }
 
+pub fn scan_workspace(plugin: &mut WebFormsPlugin, project: &Project) -> Result<(), Error> {
+    let task = host::begin_task("Scanning WebForms projects…", true);
+    let scan = plugin.scan_with_task(project, true, Some(&task))?;
+    plugin.refresh_services();
+    post_scan(&scan)
+}
+
 fn panel(
     plugin: &mut WebFormsPlugin,
     project: Option<&Project>,
@@ -789,18 +873,10 @@ fn panel(
                     "locale": host::locale(), "processes": processes, "env": env}),
                 )
             }
-            "scan-workspace" => {
-                let task = host::begin_task("Scanning WebForms projects…", true);
-                let scan = plugin.scan_with_task(
-                    project.ok_or_else(|| {
-                        Error::NotFound("Open a WebForms workspace first.".into())
-                    })?,
-                    true,
-                    Some(&task),
-                )?;
-                plugin.refresh_services();
-                post_scan(&scan)
-            }
+            "scan-workspace" => scan_workspace(plugin, project.ok_or_else(|| {
+                Error::NotFound("Open a WebForms workspace first.".into())
+            })?),
+            "edit-run-configs" => host::open_edit_configurations(None),
             "refresh-ps" => {
                 let _task = host::begin_task("Discovering IIS Express processes…", true);
                 post(
@@ -809,7 +885,7 @@ fn panel(
                 )
             }
             "health-check" => health_command(plugin, project),
-            "upsert-config" | "build" | "open-file" => {
+            "build" | "open-file" => {
                 let project = project
                     .ok_or_else(|| Error::NotFound("Open a WebForms workspace first.".into()))?;
                 let task = (action == "build")
@@ -834,10 +910,6 @@ fn panel(
                         )
                     })?;
                 match action {
-                    "upsert-config" => {
-                        run_config::upsert(web)?;
-                        Ok(())
-                    }
                     "build" => run_config::build_project_with_task(
                         plugin,
                         project,
@@ -887,12 +959,4 @@ fn panel(
         }
     }
     post(PANEL, &reply)
-}
-
-pub fn report_browser_error(error: &Error) {
-    host::notify(
-        NotificationLevel::Warning,
-        "Could not open the IIS Express site",
-        &error.to_string(),
-    );
 }

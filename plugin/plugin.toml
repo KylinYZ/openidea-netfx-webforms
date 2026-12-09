@@ -126,7 +126,7 @@ category = "WebForms"
 
 [[contributes.commands]]
 id = "scan-and-add-configs"
-title = "WebForms: Scan & Add IIS Express Configurations"
+title = "WebForms: Scan Workspace"
 category = "WebForms"
 
 [[contributes.commands]]

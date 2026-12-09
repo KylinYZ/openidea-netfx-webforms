@@ -37,7 +37,7 @@
         </div>
         <div id="directory-fields" class="fields">
           <label><span data-text="Web project directory">Web project directory</span><input id="webDir" type="text" maxlength="4096" aria-describedby="webDir-error" spellcheck="false" required><span id="webDir-error" class="error" hidden></span></label>
-          <label><span data-text="Port">Port</span><input id="port" type="text" inputmode="numeric" maxlength="5" aria-describedby="port-error" required><span id="port-error" class="error" hidden></span></label>
+          <label><span data-text="IIS Express port (1–65535)">IIS Express port (1–65535)</span><input id="port" type="text" inputmode="numeric" maxlength="5" placeholder="8088" aria-describedby="port-error" required><span id="port-error" class="error" hidden></span></label>
         </div>
         <div id="apphost-fields" class="fields" hidden>
           <label><span data-text="applicationhost.config path">applicationhost.config path</span><input id="appHostConfig" type="text" list="config-paths" maxlength="4096" aria-describedby="appHostConfig-error" spellcheck="false" required><datalist id="config-paths"></datalist><span id="appHostConfig-error" class="error" hidden></span></label>

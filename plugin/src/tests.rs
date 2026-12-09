@@ -233,6 +233,7 @@ fn prepare(plugin: &mut WebFormsPlugin, mock: &MockHost, snapshot: Value) -> Res
 #[test]
 fn directory_run_uses_exact_safe_build_and_launch_args() {
     let mock = workspace();
+    mock.on_process("netfxdbg", |args, _| Ok(netfx_success(if args == ["--version"] { "netfxdbg 0.4.1" } else { "" })));
     assert_eq!(
         run_config::build_args(PROJECT, "safe", "Debug", ""),
         [
@@ -262,7 +263,9 @@ fn directory_run_uses_exact_safe_build_and_launch_args() {
             "--port",
             "8080",
             "--clr",
-            "v4.0"
+            "v4.0",
+            "--browser-url",
+            "http://localhost:8080/Home.aspx?q=1"
         ])
     );
     assert_eq!(patch["command"], "netfxdbg");
@@ -296,8 +299,38 @@ fn directory_run_uses_exact_safe_build_and_launch_args() {
 }
 
 #[test]
+fn browser_launch_argument_respects_the_checkbox_and_debugger_version() {
+    let mock = workspace();
+    mock.set_locale("zh-CN");
+    let url = "http://localhost:8080/Default.aspx";
+    for (version, mode, enabled, expected) in [
+        ((0, 4, 1), "run", true, true),
+        ((0, 4, 1), "debug", true, true),
+        ((0, 4, 1), "run", false, false),
+        ((0, 4, 1), "debug", false, false),
+        ((0, 4, 0), "debug", true, false),
+    ] {
+        let mut plugin = WebFormsPlugin { debugger_version: Some(version), ..Default::default() };
+        let patch = prepare(&mut plugin, &mock, json!({"id":"profile","mode":mode,"params":{
+            "projectPath":PROJECT,"buildMode":"none","startPath":"/Default.aspx","openBrowser":enabled
+        }})).unwrap();
+        let args = patch["args"].as_array().unwrap();
+        assert_eq!(args.windows(2).any(|pair| pair == ["--browser-url", url]), expected);
+        assert_eq!(patch["params"]["launchUrl"], url);
+        if expected {
+            plugin.handle_events(&[Event::Other {
+                kind: "run-started".into(), data: json!({"id":"process","config":"profile","debug":mode == "debug"}).to_string(),
+            }], &mock.invocation());
+            assert!(mock.opened_urls().is_empty());
+        }
+    }
+    assert!(mock.notifications().last().unwrap().body.contains("调试时自动打开浏览器需要 netfxdbg 0.4.1"));
+}
+
+#[test]
 fn app_host_debug_full_build_uses_override_and_warns_on_stale_path() {
     let mock = workspace();
+    mock.on_process("netfxdbg", |args, _| Ok(netfx_success(if args == ["--version"] { "netfxdbg 0.4.1" } else { "" })));
     let msbuild = "C:/Program Files/MSBuild.exe";
     assert_eq!(
         run_config::build_args(PROJECT, "full", "Release", msbuild),
@@ -328,7 +361,9 @@ fn app_host_debug_full_build_uses_override_and_warns_on_stale_path() {
             "--site",
             "Portal",
             "--clr",
-            "v4.0"
+            "v4.0",
+            "--browser-url",
+            "http://localhost:8080/"
         ])
     );
     assert_eq!(patch["params"]["launchUrl"], "http://localhost:8080/");
@@ -506,7 +541,7 @@ fn standalone_build_opens_and_ends_its_own_task() {
 }
 
 #[test]
-fn repeated_scans_upsert_one_configuration() {
+fn repeated_scans_leave_saved_configurations_to_the_native_editor() {
     let mock = workspace();
     mock.add_file("/Work/.vs/Unrelated/config/applicationhost.config", SITE);
     let mut plugin = WebFormsPlugin::default();
@@ -520,10 +555,6 @@ fn repeated_scans_upsert_one_configuration() {
     for task in tasks {
         assert_eq!(task.title, "Scanning WebForms projects…");
         assert!(task.ended);
-        assert_eq!(
-            task.reports.last(),
-            Some(&(0, Some(1), Some("Portal".into())))
-        );
     }
     assert_eq!(plugin.scans[ROOT].sites.len(), 1);
     assert_eq!(plugin.scans[ROOT].sites[0].config_path, CONFIG);
@@ -532,25 +563,7 @@ fn repeated_scans_upsert_one_configuration() {
         mock.status_items()["webforms-status"].text,
         "WebForms 1 · IIS 0"
     );
-    let configs = mock.saved_run_configs();
-    assert_eq!(configs.len(), 1);
-    let draft = configs.values().next().unwrap();
-    assert_eq!(draft.type_id, "iis-express");
-    assert!(draft.params.contains(&("buildMode".into(), "safe".into())));
-    assert_eq!(
-        draft.args,
-        [
-            "run",
-            "--bitness",
-            "x64",
-            "--path",
-            WEB,
-            "--port",
-            "8080",
-            "--clr",
-            "v4.0"
-        ]
-    );
+    assert!(mock.saved_run_configs().is_empty());
 }
 
 #[test]
@@ -1616,7 +1629,7 @@ fn view_messages_reply_with_context_state_and_action_identity() {
         (services::PANEL, json!({"type":"panel-init"})),
         (
             services::PANEL,
-            json!({"type":"upsert-config","projectPath":PROJECT}),
+            json!({"type":"edit-run-configs"}),
         ),
     ] {
         plugin
@@ -1638,8 +1651,24 @@ fn view_messages_reply_with_context_state_and_action_identity() {
     assert_eq!(values[1]["processes"][0]["pid"], 1234);
     assert_eq!(
         values[2],
-        json!({"type":"panel-result","ok":true,"action":"upsert-config","projectPath":PROJECT})
+        json!({"type":"panel-result","ok":true,"action":"edit-run-configs"})
     );
+    assert_eq!(mock.opened_edit_configurations(), [None]);
+    assert!(mock.saved_run_configs().is_empty());
+}
+
+#[test]
+fn health_report_localizes_the_tab_and_project_guidance() {
+    let mock = workspace();
+    mock.set_locale("zh-CN");
+    let mut plugin = WebFormsPlugin::default();
+    let scan = plugin.scan(&mock.invocation().project().unwrap(), false).unwrap();
+    let (tab, summary) = services::health_report(&json!({"netfxdbgVersion": "0.4.0"}), Some(&scan));
+    assert_eq!(tab.title, "WebForms 环境与 Roslyn 体检");
+    assert!(summary.contains("1 个 WebForms 项目"));
+    for label in ["netfxdbg 版本** — 0.4.0", "缺少 v4.8 引用程序集", "缺少 IIS Express x64", "BuildHost-net472** — 未检测到"] {
+        assert!(tab.content.contains(label), "missing {label}: {}", tab.content);
+    }
 }
 
 fn provider_document(marked: &str) -> (openidea_plugin::providers::Document, openidea_plugin::Position) {
@@ -1873,6 +1902,7 @@ fn debugger_version_validation_covers_missing_failed_old_and_compatible() {
         assert!(services::check_debugger_version(Some(version)).is_ok(), "{version}");
     }
     for response in [None, Some("netfxdbg 0.3.0"), Some("netfxdbg 0.4.0"), Some("netfxdbg 0.5.0")] {
+        let compatible = services::check_debugger_version(response).is_ok();
         let mock = workspace();
         mock.on_process("netfxdbg", move |args, _| {
             assert_eq!(args, ["--version"]);
@@ -1882,15 +1912,60 @@ fn debugger_version_validation_covers_missing_failed_old_and_compatible() {
         let project = mock.invocation().project().unwrap();
         for _ in 0..3 {
             let result = services::ensure_debugger_version(&mut plugin, Some(&project));
-            assert_eq!(result.is_ok(), response.is_some_and(|response| response.contains("0.4.0") || response.contains("0.5.0")));
+            assert_eq!(result.is_ok(), compatible);
         }
-        assert_eq!(mock.process_runs().len(), 1);
+        assert_eq!(mock.process_runs().len(), if compatible { 1 } else { 3 });
         let notices = mock.notifications_with_actions();
-        if services::check_debugger_version(response).is_err() {
+        if !compatible {
             assert_eq!(notices.len(), 1);
             assert_eq!(notices[0].actions.len(), 2);
             assert!(mock.output()["WebForms"].contains("debugger/scripts/install-local.ps1"));
         } else { assert!(notices.is_empty()); }
+    }
+}
+
+#[test]
+fn debugger_health_recovers_after_upgrade_or_permission_grant_in_the_same_session() {
+    for (starts_denied, locale, title, upgrade, panel, action_hint) in [
+        (false, "zh-CN", "netfxdbg 未就绪", "查看升级说明", "打开面板", "重新运行 WebForms 体检"),
+        (true, "en-US", "netfxdbg is not ready", "View upgrade guide", "Open panel", "Allow `process:netfxdbg`"),
+    ] {
+        let mock = workspace();
+        mock.set_locale(locale);
+        let mock = if starts_denied {
+            mock.with_capabilities(&["project.read", "storage", "events"])
+        } else {
+            mock
+        };
+        mock.on_process("netfxdbg", |args, _| {
+            assert_eq!(args, ["--version"]);
+            Ok(netfx_success("netfxdbg 0.3.0"))
+        });
+        let project = mock.invocation().project().unwrap();
+        let mut plugin = WebFormsPlugin::default();
+        for _ in 0..2 {
+            let error = services::health(&mut plugin, Some(&project), true).unwrap_err();
+            assert!(error.to_string().contains(action_hint), "{error}");
+            assert!(plugin.debugger_version.is_none());
+        }
+        let notices = mock.notifications_with_actions();
+        assert_eq!(notices.len(), 1);
+        assert_eq!(notices[0].notification.title, title);
+        assert!(notices[0].notification.body.contains(action_hint));
+        assert_eq!(notices[0].actions.iter().map(|action| (action.label.as_str(), action.command.as_str())).collect::<Vec<_>>(),
+            [(upgrade, "debugger-upgrade-guide"), (panel, "open-panel")]);
+
+        let mock = mock.with_capabilities(&["project.read", "storage", "events", "process:netfxdbg"]);
+        mock.on_process("netfxdbg", |args, _| match args {
+            [version] if version == "--version" => Ok(netfx_success("netfxdbg 0.4.0")),
+            [env, json] if env == "env" && json == "--json" => Ok(netfx_success("{}")),
+            _ => panic!("Unexpected command {args:?}"),
+        });
+        assert_eq!(services::health(&mut plugin, Some(&project), true).unwrap()["netfxdbgVersion"], "0.4.0");
+        let command_count = mock.process_runs().len();
+        assert_eq!(services::health(&mut plugin, Some(&project), false).unwrap()["netfxdbgVersion"], "0.4.0");
+        assert_eq!(mock.process_runs().len(), command_count);
+        assert_eq!(mock.notifications_with_actions().len(), 1);
     }
 }
 
@@ -1907,7 +1982,7 @@ fn debugger_version_failures_block_launch_and_build_before_business_process_star
         let project = mock.invocation().project().unwrap();
         assert!(prepare(&mut plugin, &mock, json!({"params":{"webDir":WEB,"buildMode":"none","port":"8080"}})).is_err());
         assert!(run_config::build(&mut plugin, Some(&project), PROJECT, "safe", "Debug", "", None, None).is_err());
-        assert_eq!(mock.process_runs().len(), 1);
+        assert_eq!(mock.process_runs().len(), 2);
         assert!(mock.configuration_runs().is_empty());
         assert!(mock.output()["WebForms"].contains("0.4.0"));
     }
@@ -1922,7 +1997,7 @@ fn debugger_version_nonzero_status_and_cancellation_do_not_accept_reported_versi
     let mut plugin = WebFormsPlugin::default();
     assert!(services::ensure_debugger_version(&mut plugin, None).is_err());
     assert!(services::ensure_debugger_version(&mut plugin, None).is_err());
-    assert_eq!(mock.process_runs().len(), 1);
+    assert_eq!(mock.process_runs().len(), 2);
     let mut plugin = WebFormsPlugin::default();
     mock.on_process("netfxdbg", |_, _| Err(Error::Cancelled));
     assert!(matches!(services::ensure_debugger_version(&mut plugin, None), Err(Error::Cancelled)));

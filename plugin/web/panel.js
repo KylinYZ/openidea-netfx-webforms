@@ -13,7 +13,7 @@
     'WebForms action failed': 'WebForms 操作失败',
     OK: '确定',
     'BeforeBuild can transform Web.config': 'BeforeBuild 可能改写 Web.config',
-    'Create/Update Run Config': '创建或更新运行配置',
+    'Edit Run Configurations': '编辑运行配置',
     'Safe Build': '安全编译',
     'Full Build': '完整编译',
     Clean: '清理',
@@ -116,8 +116,7 @@
   }
 
   function showError(detail) {
-    const next = tr('Check the OpenIDEA output for details and try again.');
-    byId('error-message').textContent = detail ? `${detail}\n${next}` : next;
+    byId('error-message').textContent = detail || tr('Check the OpenIDEA output for details and try again.');
     if (!dialog.open) dialog.showModal();
   }
 
@@ -159,7 +158,6 @@
       const badges = [[text(project.targetFramework)], [enabled(project.use64BitIisExpress) ? 'x64' : 'x86']];
       if (enabled(project.hasBeforeBuildTransform)) badges.push([tr('BeforeBuild can transform Web.config'), true]);
       return [card(text(project.name) || projectPath.split(/[\\/]/).pop(), badges, [projectPath, text(project.iisUrl || project.iisURL)], [
-        action('Create/Update Run Config', { type: 'upsert-config', projectPath }, true),
         action('Safe Build', { type: 'build', projectPath, mode: 'safe' }),
         action('Full Build', { type: 'build', projectPath, mode: 'full' }),
         action('Clean', { type: 'build', projectPath, mode: 'clean' }),
@@ -295,7 +293,7 @@
       type: message.type,
       timer: setTimeout(() => {
         const detail = tr('OpenIDEA did not confirm the result. Check the IDE output before trying again.');
-        if (updateField[message.type]) finish(key, false, detail);
+        if (updateField[message.type] || message.type === 'edit-run-configs') finish(key, false, detail);
         else {
           status = 'OpenIDEA did not confirm the result. Check the IDE output before trying again.';
           statusKind = 'error';

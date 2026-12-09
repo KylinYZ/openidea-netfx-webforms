@@ -3,8 +3,8 @@
 `kylinyz.netfx-webforms` 0.3.0 支持在 Windows 上用 OpenIDEA 插件 API 1.21 开发 .NET Framework 4.5–4.8 ASP.NET Web Forms 应用，需要 `netfxdbg >= 0.4.0`。
 
 1. 安装 Visual Studio MSBuild、项目对应的 .NET Framework 引用程序集和 IIS Express。在 [GitHub 仓库](https://github.com/KylinYZ/openidea-netfx-webforms)中运行 `debugger/scripts/install-local.ps1` 或从 [GitHub Releases](https://github.com/KylinYZ/openidea-netfx-webforms/releases) 安装 `netfxdbg`，并确保 OpenIDEA 能从 `PATH` 找到 `netfxdbg`。
-2. 用 **WebForms：打开解决方案（.sln）…** 选择工作区中的解决方案，或使用系统文件选择器从磁盘打开。进入解决方案目录后，在 **WebForms** 面板运行 **Scan Workspace**，再用 **Create/Update Run Config** 保存 IIS Express 配置。
-3. 在运行配置里选择目录和端口，或选择 `applicationhost.config` 和站点。站点路径过期时，核对配置中的物理路径，或切换到目录模式。
+2. 用 **WebForms：打开解决方案（.sln）…** 选择工作区中的解决方案，或直接打开工作区目录。在 **WebForms** 面板点 **扫描工作区 → 编辑运行配置**，选中已有的 IIS Express 配置，或用 **+** 新增 **ASP.NET Web Forms（IIS Express）**。
+3. 从 **已发现的项目** 选择 Web 项目。选择 **直接目录 + 端口** 后，填写 `1` 到 `65535` 之间的端口并保存。使用 `applicationhost.config` 的项目可选择站点模式，端口取自站点绑定。站点路径过期时，核对配置中的物理路径，或切换到目录模式。仓库样例的完整操作见[中文验收手册](../docs/TESTING-zh-CN.md)。
 4. 默认使用 **Safe Build**，跳过 `BeforeBuild`。**Full Build** 执行标准构建，可能运行项目的 `Web.config` 转换。面板还支持清理、重新生成和生成整个解决方案。构建期间可查看 **WebForms** 输出，结束后可从 IDE 诊断定位编译错误和警告。
 
 **Services → IIS Express** 显示已发现的项目、站点和当前运行会话。**WebForms** 项目树将代码隐藏文件、Designer 与配置转换文件归组。按 `Ctrl+Alt+W` 循环打开标记、代码隐藏和 Designer 文件。Run Anything 支持 `webforms scan`、`webforms build-safe`、`webforms clean`、`webforms rebuild`、`webforms build-solution` 和 `webforms health` 等操作。
@@ -17,7 +17,7 @@
 
 编辑 `.aspx`、`.ascx` 和 `.master` 时可补全指令、服务器控件、属性与代码隐藏中的事件处理方法。通过定义跳转打开事件方法或 `CodeBehind`、`CodeFile`、`MasterPageFile`、`Src` 引用文件，`~/` 按所属 Web 项目解析。WF001–WF005 实时检查缺少 `runat="server"`、重复服务器 ID、缺少事件方法、未闭合服务端块及不存在的引用文件。普通 HTML 客户端事件、脚本字符串以及模板和字段子标签按各自语义处理。
 
-**环境与 Roslyn 状态** 会逐项目核对目标框架包和 IIS Express 位数，同时检查 WebApplication.targets、Roslyn BuildHost-net472 与 .NET 10 SDK。发现缺项时在报告和面板中给出安装入口。首次环境检查或启动准备缓存本会话的 netfxdbg 版本结果，升级工具后重启 OpenIDEA 重新探测。
+**环境与 Roslyn 状态** 会逐项目核对目标框架包和 IIS Express 位数，同时检查 WebApplication.targets、Roslyn BuildHost-net472 与 .NET 10 SDK。发现缺项时在报告和面板中给出安装入口。环境检查或启动准备会在本会话缓存已通过的 netfxdbg 版本。若探测失败，升级工具或授予 `process:netfxdbg` 权限后，重新运行 WebForms 体检即可再次探测。
 
 ## 构建插件
 

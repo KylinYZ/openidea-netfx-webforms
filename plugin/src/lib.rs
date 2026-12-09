@@ -25,7 +25,7 @@ struct LaunchInfo {
     name: String,
     args: Vec<String>,
     url: Option<String>,
-    open_browser: bool,
+    open_browser_on_run_started: bool,
 }
 
 #[derive(Default)]
@@ -37,6 +37,7 @@ pub struct WebFormsPlugin {
     selections: BTreeMap<String, String>,
     published_diagnostics: BTreeMap<String, BTreeSet<String>>,
     debugger_version: Option<services::DebuggerVersion>,
+    debugger_version_notice_shown: bool,
     editor_roots: BTreeMap<String, Vec<String>>,
     #[cfg(test)]
     build_wait: Option<fn(&host::Command, Option<&Project>, u32) -> Result<host::Chunk, Error>>,
@@ -303,10 +304,7 @@ impl Plugin for WebFormsPlugin {
                 .ok_or_else(|| Error::Failed("Open a WebForms workspace first.".into()))
         };
         match id {
-            "scan-and-add-configs" => {
-                let scan = run_config::scan_and_upsert(self, workspace()?)?;
-                services::post_scan(&scan).ok();
-            }
+            "scan-and-add-configs" => services::scan_workspace(self, workspace()?)?,
             "build-safe" | "build-full" | "build-clean" | "build-rebuild" => self.build_selection(
                 workspace()?,
                 Some(ctx),
@@ -390,7 +388,7 @@ impl Plugin for WebFormsPlugin {
                     if let Some(start) = event.run_started()
                         && let Some(run) = self.prepared.get(&start.config).cloned()
                     {
-                        if run.open_browser
+                        if run.open_browser_on_run_started && !start.debug
                             && let Some(url) = &run.url
                             && let Err(error) = host::open_url(url)
                         {
@@ -557,11 +555,7 @@ impl RunAnything for WebFormsPlugin {
         let result = match action {
             "panel" => host::reveal_view(services::PANEL),
             "health" => services::health_command(self, project.as_ref()),
-            "scan" => workspace()
-                .and_then(|project| run_config::scan_and_upsert(self, project))
-                .map(|scan| {
-                    services::post_scan(&scan).ok();
-                }),
+            "scan" => workspace().and_then(|project| services::scan_workspace(self, project)),
             "refresh" => workspace().and_then(|project| self.rescan_services(Some(project))),
             "build-safe" | "build-full" | "clean" | "rebuild" => workspace().and_then(|project| {
                 self.build_selection(project, None, None, action.trim_start_matches("build-"))

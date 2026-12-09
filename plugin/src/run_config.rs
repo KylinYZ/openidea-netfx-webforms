@@ -3,7 +3,7 @@ use crate::scanner::{
     WebFormsProject, WorkspaceScan, directory, join_path, normalize_windows_path,
 };
 use openidea_plugin::host::{self, Command, Project, Task};
-use openidea_plugin::{Error, Invocation, NotificationLevel, RunConfigDraft};
+use openidea_plugin::{Error, Invocation, NotificationLevel};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -220,7 +220,11 @@ pub fn prepare_run_config(
                 .ok()
                 .filter(|port| *port > 0)
                 .ok_or_else(|| {
-                    Error::Failed("Enter an IIS Express port from 1 to 65535.".into())
+                    Error::Failed(if crate::services::is_chinese_locale() {
+                        "请编辑运行配置，在「直接目录 + 端口」中填写 1 到 65535 之间的端口。".into()
+                    } else {
+                        "Edit the run configuration and enter an IIS Express port from 1 to 65535 in Direct Directory + Port mode.".into()
+                    })
                 })?;
             Some(format!("http://localhost:{port}"))
         }
@@ -267,9 +271,23 @@ pub fn prepare_run_config(
             Some(&task),
         )?;
     }
-    let args = launch_args(&params, resolved);
+    let mut args = launch_args(&params, resolved);
     let cwd = (!params["webDir"].is_empty()).then(|| params["webDir"].clone());
     let url = launch_url(base, &params["startPath"]);
+    let open_browser = params["openBrowser"] == "true";
+    let supports_browser = plugin.debugger_version >= Some(crate::services::NETFXDBG_BROWSER_VERSION);
+    if open_browser && let Some(url) = &url {
+        if supports_browser {
+            args.extend(["--browser-url".into(), url.clone()]);
+        } else if mode == "debug" {
+            let (title, body) = if crate::services::is_chinese_locale() {
+                ("请升级 netfxdbg", format!("调试时自动打开浏览器需要 netfxdbg 0.4.1 或更高版本。本次可手动访问 {url}。"))
+            } else {
+                ("Update netfxdbg", format!("Opening the browser on debug requires netfxdbg 0.4.1 or later. Open {url} manually for this session."))
+            };
+            host::notify(NotificationLevel::Warning, title, &body);
+        }
+    }
     params.insert("resolvedBitness".into(), resolved.into());
     params.insert("launchUrl".into(), url.clone().unwrap_or_default());
     if let Some(id) = snapshot.id.filter(|id| !id.is_empty()) {
@@ -280,7 +298,7 @@ pub fn prepare_run_config(
                 name: snapshot.name.unwrap_or_else(|| params["siteName"].clone()),
                 args: args.clone(),
                 url,
-                open_browser: params["openBrowser"] == "true",
+                open_browser_on_run_started: open_browser && !supports_browser,
             },
         );
     }
@@ -461,60 +479,6 @@ pub(crate) fn finish_build(
         )));
     }
     Ok(())
-}
-
-pub fn build_draft_for_project(web: &WebFormsProject, defaults: &Defaults) -> RunConfigDraft {
-    let mut params = defaults.params(Some(web));
-    let resolved = bitness(&params["bitness"], Some(web)).unwrap_or("x86");
-    params.insert("resolvedBitness".into(), resolved.into());
-    RunConfigDraft {
-        type_id: "iis-express".into(),
-        name: format!("{} (IIS Express)", web.name),
-        command: Some("netfxdbg".into()),
-        args: launch_args(&params, resolved),
-        cwd: Some(web.web_dir.clone()),
-        params: params.into_iter().collect(),
-        ..Default::default()
-    }
-}
-
-pub fn upsert(web: &WebFormsProject) -> Result<String, Error> {
-    let key = format!("run-config:{}", normalize_windows_path(&web.project_path));
-    let mut draft = build_draft_for_project(web, &Defaults::read());
-    draft.id = host::storage::get(&key)?;
-    let id = host::upsert_run_configuration(&draft)?;
-    host::storage::set(&key, &id)?;
-    Ok(id)
-}
-
-pub fn scan_and_upsert(
-    plugin: &mut WebFormsPlugin,
-    project: &Project,
-) -> Result<WorkspaceScan, Error> {
-    let task = host::begin_task("Scanning WebForms projects…", true);
-    let scan = plugin.scan_with_task(project, true, Some(&task))?;
-    for (index, web) in scan.projects.iter().enumerate() {
-        if task.is_cancelled() {
-            return Err(Error::Cancelled);
-        }
-        task.report(
-            index as u32,
-            Some(scan.projects.len() as u32),
-            Some(&web.name),
-        );
-        upsert(web)?;
-    }
-    plugin.refresh_services();
-    host::notify(
-        NotificationLevel::Info,
-        "WebForms workspace scan",
-        &format!(
-            "Created or updated {} IIS Express configurations. Found {} sites.",
-            scan.projects.len(),
-            scan.sites.len()
-        ),
-    );
-    Ok(scan)
 }
 
 pub fn build_project(

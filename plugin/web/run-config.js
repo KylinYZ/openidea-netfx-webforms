@@ -16,7 +16,7 @@
     'Enter a valid process ID to attach.': '请输入有效的进程 ID。',
     'CLR version': 'CLR 版本',
     'Web project directory': 'Web 项目目录',
-    Port: '端口',
+    'IIS Express port (1–65535)': 'IIS Express 端口（1–65535）',
     'applicationhost.config path': 'applicationhost.config 路径',
     'Discovered sites': '已发现的站点',
     'Site name': '站点名称',
