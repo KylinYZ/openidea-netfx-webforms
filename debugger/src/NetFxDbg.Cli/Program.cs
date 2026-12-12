@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Reflection;
+using System.Text;
 using System.Text.Json;
 using NetFxDbg.Core;
 using NetFxDbg.Cli;
@@ -13,7 +14,7 @@ try
             netfxdbg --interpreter=vscode
             netfxdbg env --json
             netfxdbg build --project <path> [--mode safe|full|clean|rebuild] [--config Debug|Release] [--msbuild <path>]
-            netfxdbg run --bitness <x86|x64> (--config <path> --site <name> | --path <dir> --port <port>) [--clr v4.0] [--browser-url <http(s) URL>]
+            netfxdbg run --bitness <x86|x64> (--config <path> --site <name> | --path <dir> --port <port>) [--clr v4.0] [--browser-url <http(s) URL>] [--output-encoding gbk|utf-8]
             netfxdbg ps --json
             netfxdbg inspect-app-host --project-root <dir>
             netfxdbg --version | --help
@@ -37,9 +38,12 @@ try
             return result.ExitCode;
         case "run":
             var launch = LaunchOptions.ResolveRun(options);
+            if (launch.OutputEncoding != null) Console.OutputEncoding = Encoding.UTF8;
             var browser = launch.BrowserUrl is { } url ? new IisExpressBrowser(url, Console.Error.WriteLine) : null;
             using (var job = new JobObjectProcessHost())
-            using (var process = new Process { StartInfo = new ProcessStartInfo(launch.Program) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true } })
+            using (var process = new Process { StartInfo = new ProcessStartInfo(launch.Program) {
+                UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true,
+                StandardOutputEncoding = launch.OutputEncoding, StandardErrorEncoding = launch.OutputEncoding } })
             {
                 foreach (var argument in launch.Arguments) process.StartInfo.ArgumentList.Add(argument);
                 ConsoleCancelEventHandler cancel = (_, e) => { e.Cancel = true; browser?.Finish(stopped: true); job.Kill(); };
@@ -49,10 +53,10 @@ try
                     process.Start();
                     try { job.AssignProcess(process); } catch { process.Kill(true); throw; }
                     browser?.ConfigurationDone();
-                    var output = browser == null
-                        ? process.StandardOutput.BaseStream.CopyToAsync(Console.OpenStandardOutput())
-                        : browser.RelayOutputAsync(process.StandardOutput, Console.Write);
-                    var error = process.StandardError.BaseStream.CopyToAsync(Console.OpenStandardError());
+                    var output = browser != null
+                        ? browser.RelayOutputAsync(process.StandardOutput, Console.Write)
+                        : RelayAsync(process.StandardOutput, Console.Out, Console.OpenStandardOutput(), launch.OutputEncoding);
+                    var error = RelayAsync(process.StandardError, Console.Error, Console.OpenStandardError(), launch.OutputEncoding);
                     await process.WaitForExitAsync();
                     await Task.WhenAll(output, error);
                     browser?.Finish(stopped: false);
@@ -67,3 +71,17 @@ catch (Exception error) { Console.Error.WriteLine(error.Message); return 1; }
 
 static string Required(Dictionary<string, string> options, string name) => options.GetValueOrDefault(name) ?? throw new ArgumentException($"--{name} required.");
 static void Check(Dictionary<string, string> options, string[] allowed) { if (options.Keys.Except(allowed).Any()) throw new ArgumentException("Unknown option."); }
+
+static async Task RelayAsync(StreamReader reader, TextWriter writer, Stream rawOutput, Encoding? encoding)
+{
+    if (encoding == null)
+    {
+        await reader.BaseStream.CopyToAsync(rawOutput);
+        return;
+    }
+
+    var buffer = new char[2048];
+    int count;
+    while ((count = await reader.ReadAsync(buffer.AsMemory())) > 0)
+        await writer.WriteAsync(buffer.AsMemory(0, count));
+}

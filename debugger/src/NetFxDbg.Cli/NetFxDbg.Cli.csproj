@@ -6,7 +6,7 @@
     <PackAsTool>true</PackAsTool>
     <ToolCommandName>netfxdbg</ToolCommandName>
     <PackageId>netfxdbg</PackageId>
-    <Version>0.4.1</Version>
+    <Version>0.4.2</Version>
     <Authors>kylinyz</Authors>
     <RepositoryUrl>https://github.com/KylinYZ/openidea-netfx-webforms</RepositoryUrl>
     <RepositoryType>git</RepositoryType>

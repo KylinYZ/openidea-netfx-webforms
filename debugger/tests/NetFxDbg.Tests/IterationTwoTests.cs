@@ -238,7 +238,7 @@ public sealed class IterationTwoTests : IClassFixture<BuiltFixtures>
         Assert.Empty(apphost.RootElement.GetProperty("sites").EnumerateArray());
         Assert.Empty(apphost.RootElement.GetProperty("configs").EnumerateArray());
         Assert.NotEmpty(await RunCli("build", "--project", Path.Combine(BuiltFixtures.Fixture("45"), "FixtureWebForms45.csproj"), "--mode", "safe"));
-        Assert.Equal("netfxdbg 0.4.1", (await RunCli("--version")).Trim()); Assert.Contains("--interpreter=vscode", await RunCli("--help"));
+        Assert.Equal("netfxdbg 0.4.2", (await RunCli("--version")).Trim()); Assert.Contains("--interpreter=vscode", await RunCli("--help"));
         foreach (var shell in new[] { Path.Combine(Environment.SystemDirectory, "cmd.exe"), Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe") })
             Assert.Throws<ArgumentException>(() => SecurityValidator.ValidateTargetExecutable(shell));
     }
@@ -265,6 +265,90 @@ public sealed class IterationTwoTests : IClassFixture<BuiltFixtures>
         var exited = await dap.Event("exited"); Assert.Equal(7, exited.Number("exitCode"));
         await dap.Request("disconnect"); await dap.WaitForExit();
     }
+    [Theory]
+    [InlineData("gbk", 936, true)]
+    [InlineData("gbk", 936, false)]
+    [InlineData("utf-8", 65001, true)]
+    public async Task IisExpressRelaysChineseStdoutAndStderr(string encoding, int codePage, bool debug)
+    {
+        var root = Path.Combine(BuiltFixtures.Root, "tests", "output-encoding-" + Guid.NewGuid().ToString("N"));
+        var port = FreePort();
+        var args = new[] { "run", "--bitness", "x86", "--path", root, "--port", port.ToString(), "--output-encoding", encoding };
+        const string stdout = "IIS-OUT 中文姓名";
+        const string stderr = "IIS-ERR 中文诊断";
+        Directory.CreateDirectory(root);
+        try
+        {
+            File.WriteAllText(Path.Combine(root, "Default.aspx"), $$"""
+                <%@ Page Language="C#" %>
+                <script runat="server">
+                protected void Page_Load(object sender, EventArgs e)
+                {
+                    var encoding = System.Text.Encoding.GetEncoding({{codePage}});
+                    var stdout = encoding.GetBytes("{{stdout}}\r\n");
+                    var stderr = encoding.GetBytes("{{stderr}}\r\n");
+                    System.Console.OpenStandardOutput().Write(stdout, 0, stdout.Length);
+                    System.Console.OpenStandardError().Write(stderr, 0, stderr.Length);
+                }
+                </script>
+                """, new UTF8Encoding(encoderShouldEmitUTF8Identifier: true));
+            using var client = new HttpClient { Timeout = TimeSpan.FromSeconds(20) };
+            if (debug)
+            {
+                await using var dap = new DapClient();
+                await dap.Request("initialize");
+                await dap.Request("launch", new { program = "netfxdbg", args, cwd = root });
+                await dap.Request("configurationDone");
+                using var response = await HttpGet(client, port);
+                Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+                var pending = new Dictionary<string, string> { ["stdout"] = stdout, ["stderr"] = stderr };
+                var received = new Dictionary<string, StringBuilder> { ["stdout"] = new(), ["stderr"] = new() };
+                while (pending.Count > 0)
+                {
+                    var output = await dap.Event("output");
+                    if (output.Text("category") is not { } category || !pending.TryGetValue(category, out var expected)) continue;
+                    var text = received[category].Append(output.Text("output")).ToString();
+                    if (!text.Contains("IIS-", StringComparison.Ordinal) || !text.EndsWith("\n", StringComparison.Ordinal)) continue;
+                    Assert.Contains(expected, text);
+                    pending.Remove(category);
+                }
+                await dap.Request("disconnect", new { terminateDebuggee = true });
+                await dap.WaitForExit();
+            }
+            else
+            {
+                using var job = new JobObjectProcessHost();
+                using var process = new Process { StartInfo = new ProcessStartInfo(DapClient.Cli) {
+                    UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true,
+                    StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8 } };
+                foreach (var arg in args) process.StartInfo.ArgumentList.Add(arg);
+                process.Start();
+                job.AssignProcess(process);
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+                var output = ReadConsoleLine(process.StandardOutput, stdout, timeout.Token);
+                var error = ReadConsoleLine(process.StandardError, stderr, timeout.Token);
+                using var response = await HttpGet(client, port);
+                Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+                await Task.WhenAll(output, error);
+                job.Kill();
+                await process.WaitForExitAsync(timeout.Token);
+            }
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
+    private static async Task ReadConsoleLine(StreamReader stream, string expected, CancellationToken cancellationToken)
+    {
+        while (await stream.ReadLineAsync(cancellationToken) is { } line)
+        {
+            if (!line.StartsWith("IIS-", StringComparison.Ordinal)) continue;
+            Assert.Equal(expected, line);
+            return;
+        }
+        Assert.Fail($"Missing console line: {expected}");
+    }
+
     [Theory]
     [InlineData("45", "x86")]
     [InlineData("48", "x64")]

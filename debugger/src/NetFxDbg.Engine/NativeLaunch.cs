@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Runtime.InteropServices;
+using System.Text;
 using Microsoft.Win32.SafeHandles;
 using ClrDebug;
 using NetFxDbg.Core;
@@ -52,15 +53,16 @@ internal sealed class NativeLaunch : IDisposable
         finally
         {
             CloseWriters();
-            _ = Task.Run(() => Pump(_stdout, "stdout", output, browser));
-            _ = Task.Run(() => Pump(_stderr, "stderr", output, null));
+            var encoding = launch.OutputEncoding ?? Encoding.UTF8;
+            _ = Task.Run(() => Pump(_stdout, encoding, "stdout", output, browser));
+            _ = Task.Run(() => Pump(_stderr, encoding, "stderr", output, null));
         }
     }
-    private static async Task Pump(Stream stream, string category, Action<string, string> output, IisExpressBrowser? browser)
+    private static async Task Pump(Stream stream, Encoding encoding, string category, Action<string, string> output, IisExpressBrowser? browser)
     {
         try
         {
-            using var reader = new StreamReader(stream);
+            using var reader = new StreamReader(stream, encoding);
             if (browser != null)
             {
                 await browser.RelayOutputAsync(reader, text => output(category, text));
