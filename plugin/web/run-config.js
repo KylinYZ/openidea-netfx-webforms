@@ -26,6 +26,9 @@
     'Switch to Directory + Port Mode': '切换到目录 + 端口模式',
     'IIS Express Bitness': 'IIS Express 位数',
     Auto: '自动',
+    'Output encoding': '输出编码',
+    Default: '默认',
+    'Select GBK if Chinese IIS Express logs are garbled.': '如果 IIS Express 中文日志乱码，可选择 GBK。',
     'project setting not detected': '未检测到项目位数设置',
     'Before Launch Build': '启动前编译',
     'Build mode': '编译模式',
@@ -59,11 +62,12 @@
   };
   const defaults = {
     projectPath: '', webDir: '', launchMode: 'directory', attachPid: '', appHostConfig: '', siteName: '',
-    port: '', clrVersion: 'v4.0', bitness: 'auto', buildMode: 'safe', configuration: 'Debug',
+    port: '', clrVersion: 'v4.0', bitness: 'auto', outputEncoding: 'default', buildMode: 'safe', configuration: 'Debug',
     msbuildPath: '', openBrowser: 'true', startPath: '/',
   };
   const choices = {
     launchMode: ['directory', 'applicationhost', 'attach'], clrVersion: ['v4.0'], bitness: ['auto', 'x86', 'x64'],
+    outputEncoding: ['default', 'gbk', 'utf-8'],
     buildMode: ['safe', 'full', 'none'], configuration: ['Debug', 'Release'], openBrowser: ['true', 'false'],
   };
   const targets = {
@@ -218,7 +222,8 @@
     if (attach) params.buildMode = 'none';
     const args = attach ? ['attach', '--pid', params.attachPid] : ['run', '--bitness', resolved,
       ...(direct ? ['--path', params.webDir, '--port', params.port] : ['--config', params.appHostConfig, '--site', params.siteName]),
-      '--clr', params.clrVersion];
+      '--clr', params.clrVersion,
+      ...(params.outputEncoding === 'default' ? [] : ['--output-encoding', params.outputEncoding])];
     // Display a program plus argv, quoting values for readability without shell evaluation.
     byId('preview').value = ['netfxdbg', ...args.map((arg) => /^[\w./:\\-]+$/.test(arg) ? arg : JSON.stringify(arg))].join(' ');
 

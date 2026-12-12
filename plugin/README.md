@@ -1,9 +1,11 @@
 # .NET Framework & WebForms for OpenIDEA
 
-`kylinyz.netfx-webforms` 0.3.0 支持在 Windows 上用 OpenIDEA 插件 API 1.21 开发 .NET Framework 4.5–4.8 ASP.NET Web Forms 应用，需要 `netfxdbg >= 0.4.0`。
+`kylinyz.netfx-webforms` 0.3.1 支持在 Windows 上用 OpenIDEA 插件 API 1.21 开发 .NET Framework 4.5–4.8 ASP.NET Web Forms 应用，需要 `netfxdbg >= 0.4.0`。
+
+IIS Express 配置的「输出编码」可选择默认、GBK 或 UTF-8。显式选择 GBK 或 UTF-8 需要 `netfxdbg >= 0.4.2`。调试控制台直接接收解码后的文本。使用「运行」启动时，`netfxdbg` 将显式编码的输出转为 UTF-8，OpenIDEA 的全局控制台默认编码应设为 UTF-8。
 
 1. 安装 Visual Studio MSBuild、项目对应的 .NET Framework 引用程序集和 IIS Express。在 [GitHub 仓库](https://github.com/KylinYZ/openidea-netfx-webforms)中运行 `debugger/scripts/install-local.ps1` 或从 [GitHub Releases](https://github.com/KylinYZ/openidea-netfx-webforms/releases) 安装 `netfxdbg`，并确保 OpenIDEA 能从 `PATH` 找到 `netfxdbg`。
-2. 用 **WebForms：打开解决方案（.sln）…** 选择工作区中的解决方案，或直接打开工作区目录。在 **WebForms** 面板点 **扫描工作区 → 编辑运行配置**，选中已有的 IIS Express 配置，或用 **+** 新增 **ASP.NET Web Forms（IIS Express）**。
+2. 在原版 OpenIDEA 中安装 `.oiplugin` 后，打开项目文件夹并信任工作区。项目树展示目录时，插件自动发现 `.sln`、`.slnx` 或 `.csproj` 并显示解决方案资源管理器。可以从面板工具栏切换入口。在 **WebForms** 面板点 **扫描工作区 → 编辑运行配置**，选中已有的 IIS Express 配置，或用 **+** 新增 **ASP.NET Web Forms（IIS Express）**。
 3. 从 **已发现的项目** 选择 Web 项目。选择 **直接目录 + 端口** 后，填写 `1` 到 `65535` 之间的端口并保存。使用 `applicationhost.config` 的项目可选择站点模式，端口取自站点绑定。站点路径过期时，核对配置中的物理路径，或切换到目录模式。仓库样例的完整操作见[中文验收手册](../docs/TESTING-zh-CN.md)。
 4. 默认使用 **Safe Build**，跳过 `BeforeBuild`。**Full Build** 执行标准构建，可能运行项目的 `Web.config` 转换。面板还支持清理、重新生成和生成整个解决方案。构建期间可查看 **WebForms** 输出，结束后可从 IDE 诊断定位编译错误和警告。
 

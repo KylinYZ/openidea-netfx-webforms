@@ -44,10 +44,22 @@ pub struct AppHostSite {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct SolutionItem {
+    pub name: String,
+    pub path: Option<String>,
+    pub guid: String,
+    pub folder: bool,
+    pub parent_guid: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct SolutionInfo {
     pub path: String,
     pub name: String,
     pub project_paths: Vec<String>,
+    #[serde(skip)]
+    pub items: Vec<SolutionItem>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -131,24 +143,61 @@ pub fn join_path(base: &str, path: &str) -> String {
 }
 
 pub fn parse_sln(sln_path: &str, content: &str) -> SolutionInfo {
-    let project_paths = content
+    let mut items: Vec<_> = content
         .trim_start_matches('\u{feff}')
         .lines()
         .filter_map(|line| {
             let line = line.trim_start().strip_prefix("Project(")?;
             let fields: Vec<_> = line.split('"').skip(1).step_by(2).collect();
-            let [kind, _, path, ..] = fields.as_slice() else {
+            let [kind, name, path, guid, ..] = fields.as_slice() else {
                 return None;
             };
-            (!kind.eq_ignore_ascii_case("{2150E333-8FDC-42A3-9474-1A3956D46DE8}")
-                && path.to_ascii_lowercase().ends_with(".csproj"))
-            .then(|| join_path(directory(sln_path), path))
+            let folder = kind.eq_ignore_ascii_case("{2150E333-8FDC-42A3-9474-1A3956D46DE8}");
+            (folder || path.to_ascii_lowercase().ends_with(".csproj")).then(|| SolutionItem {
+                name: (*name).into(),
+                path: (!folder).then(|| join_path(directory(sln_path), path)),
+                guid: (*guid).into(),
+                folder,
+                parent_guid: None,
+            })
         })
         .collect();
+    let mut nested = BTreeMap::new();
+    let mut in_nested_projects = false;
+    for line in content.lines().map(str::trim) {
+        if let Some((section, _)) = line.split_once('=')
+            && section.trim_start().starts_with("GlobalSection(")
+        {
+            in_nested_projects = section.trim_end() == "GlobalSection(NestedProjects)";
+            continue;
+        }
+        if line == "EndGlobalSection" || line == "EndGlobal" {
+            in_nested_projects = false;
+        }
+        if !in_nested_projects {
+            continue;
+        }
+        let Some((child, parent)) = line.split_once('=') else {
+            continue;
+        };
+        let (child, parent) = (child.trim(), parent.trim());
+        if child.starts_with('{')
+            && child.ends_with('}')
+            && parent.starts_with('{')
+            && parent.ends_with('}')
+        {
+            nested.insert(child.to_ascii_lowercase(), parent.to_ascii_lowercase());
+        }
+    }
+    for item in &mut items {
+        item.parent_guid = nested.get(&item.guid.to_ascii_lowercase()).cloned();
+    }
+    let project_paths = items.iter().filter_map(|item| item.path.clone()).collect();
     SolutionInfo {
         path: sln_path.into(),
         name: stem(sln_path).into(),
         project_paths,
+        items,
     }
 }
 
@@ -191,7 +240,7 @@ fn after_comment(comment: &str) -> &str {
     comment.split_once("-->").map_or("", |(_, tail)| tail)
 }
 
-fn property_text(body: &str) -> Option<String> {
+pub(crate) fn property_text(body: &str) -> Option<String> {
     let (value, mut next) = body.split_once('<')?;
     if !next.starts_with("!--") {
         let value = value.trim();
@@ -214,7 +263,7 @@ fn property_text(body: &str) -> Option<String> {
 pub(crate) struct XmlTag<'a> {
     pub(crate) name: &'a str,
     attributes: &'a str,
-    body: &'a str,
+    pub(crate) body: &'a str,
     pub(crate) closing: bool,
     pub(crate) empty: bool,
     pub(crate) offset: usize,

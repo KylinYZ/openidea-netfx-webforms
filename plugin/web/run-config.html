@@ -61,6 +61,14 @@
             </select>
           </label>
           <p class="resolution"><output id="bitness-hint" class="badge" for="bitness project-choice" aria-live="polite"></output></p>
+          <label><span id="output-encoding-label" data-text="Output encoding">Output encoding</span>
+            <select id="outputEncoding" aria-labelledby="output-encoding-label" aria-describedby="output-encoding-hint">
+              <option value="default" data-text="Default">Default</option>
+              <option value="gbk">GBK (CP936)</option>
+              <option value="utf-8">UTF-8</option>
+            </select>
+            <span id="output-encoding-hint" class="muted" data-text="Select GBK if Chinese IIS Express logs are garbled.">Select GBK if Chinese IIS Express logs are garbled.</span>
+          </label>
         </div>
       </section>
 

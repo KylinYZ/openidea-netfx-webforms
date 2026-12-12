@@ -4,7 +4,7 @@
 
 ## 1. 加载插件，运行中文体检
 
-1. 打开 OpenIDEA 的 **设置 → 插件 → .NET Framework & WebForms**。开发链接安装点 **从磁盘重新加载**。安装包方式使用当前构建的 `.oiplugin`，重新安装后再继续。若提示批准进程执行权限，批准 `process:netfxdbg`。
+1. 启动原版 OpenIDEA，在 **设置 → 插件 → 齿轮 → 从插件包文件安装…** 选择本次构建的 `.oiplugin`。确认「已安装」出现 **.NET Framework & WebForms**。若提示批准进程执行权限，批准 `process:netfxdbg`。
 2. 打开包含 `debugger`、`plugin` 和根 `README.md` 的仓库文件夹。在右侧 **WebForms** 面板点 **扫描工作区**。应出现 `FixtureWebForms45`（`v4.5 · x86`）与 `FixtureWebForms48`（`v4.8 · x64`）。
 3. 点 **运行环境检查**，或从命令面板运行 **WebForms：检查环境与 Roslyn 状态**。中文界面应打开 **WebForms 环境与 Roslyn 体检**。核对 `netfxdbg` 为 `0.4.0` 或更高版本，至少一套 MSBuild 检测到 Web 应用程序生成目标，两种位数的 IIS Express 均可用，且 `v4.5`、`v4.8` 的引用程序集、`BuildHost-net472` 和 `.NET 10 SDK` 均被检测到。若需要验收 Roslyn 加载，再打开一个实际的 `.sln`，确认 C# 项目加载和 C# 定义跳转。
 
@@ -41,3 +41,23 @@
 | `WF005` | 将 `CodeBehind` 临时改为 `NoSuchFile.cs` | 提示引用文件不存在 |
 
 撤销每个错误后，对应诊断应消失。可追加正常的 HTML 客户端 `onclick`、脚本字符串和 `<asp:TemplateField>` 样例，确认不会产生服务器事件或缺少 `runat` 的误报。
+
+## 5. 验证解决方案资源管理器
+
+视图读取 `.sln` 和 `.slnx` 中的 C# 项目、`.csproj` 中显式声明的目标框架、文件和引用。MSBuild 条件、导入、属性展开、通配符及 SDK 默认包含的文件留待项目求值阶段处理。
+
+1. 在已安装插件的原版 OpenIDEA 中，用 **打开文件夹** 打开 `plugin/tests/fixtures/solution-explorer`，使项目和共享源文件都处于同一工作区。
+2. 工作区受信任且 OpenIDEA 的「项目」树展开后，左侧应自动显示解决方案资源管理器，`Portal.sln` 应已展开一层。若原生项目树记住了折叠状态，展开项目根节点即可触发。再展开 `Apps → Nested → Portal (Web) → Dependencies`，其下的程序集、项目引用和 NuGet 分组分别显示 `System.Web`、`Library` 和 `Example.Package`。
+3. 展开项目下的 `Virtual` 文件夹。双击 `Visible & Renamed.cs` 和 `Alias.cs` 应打开同一个 `Shared/Original.cs`，编辑器文件名为 `Original.cs`。
+4. 双击 `Missing.cs` 应弹出目标缺失提示。关闭弹窗后，树应保持当前位置。双击 `Outside.cs` 应显示工作区访问限制。
+5. 折叠并重新展开项目，点击视图工具栏的刷新按钮，核对引用和链接文件仍可打开。
+6. 用同样方式打开有多个解决方案的工作区，首次应列出候选。双击一个候选，关闭并重开工作区，确认恢复该选择。打开只有 `.csproj` 的文件夹，应显示项目。打开普通文件夹，应继续显示 OpenIDEA 的「项目」树。
+
+## 6. 验证直接打开 .NET 解决方案或项目
+
+1. 打开仓库根目录，从 **工具 → WebForms：打开 .NET 解决方案或项目…** 选择 `debugger/NetFxDbg.slnx`。左侧解决方案资源管理器应仅显示该解决方案，下面有 `NetFxDbg.Core`、`NetFxDbg.Engine`、`NetFxDbg.Cli` 和 `NetFxDbg.Tests`。
+2. 从解决方案资源管理器工具栏点 **打开 .NET 解决方案或项目…**，选择 `debugger/src/NetFxDbg.Cli/NetFxDbg.Cli.csproj`。树的根应变为该项目，显示 SDK 风格及 `net8.0`，展开后可见指向 `NetFxDbg.Core.csproj` 的项目引用。
+3. 关闭并重新打开仓库根目录，打开解决方案资源管理器，确认仍以刚才选中的 `.csproj` 为根。选择按工作区保存。同一工作区切换入口后，视图使用最后一次选择。
+4. 通过同一命令选择当前工作区之外的文件时，OpenIDEA 会请求打开文件所在文件夹。在目标窗口打开解决方案资源管理器，确认显示选中的文件。需要查看兄弟目录里的项目或链接文件时，先打开能包含这些目录的共同上级，再选择入口。
+
+此入口控制解决方案资源管理器展示的项目。C# 语言服务器仍按 OpenIDEA 的配置发现项目。

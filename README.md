@@ -6,11 +6,11 @@
 
 Develop, build, run, and debug **.NET Framework 4.5–4.8 ASP.NET WebForms** on Windows with OpenIDEA. This project combines the MIT-licensed `netfxdbg` debugger with the `kylinyz.netfx-webforms` plugin.
 
-当前版本为插件 `0.3.0` 与调试工具 `netfxdbg 0.4.1`。 / Current versions are plugin `0.3.0` and `netfxdbg 0.4.1`.
+当前版本为插件 `0.3.1` 与调试工具 `netfxdbg 0.4.2`。 / Current versions are plugin `0.3.1` and `netfxdbg 0.4.2`.
 
 ## 功能 / Features
 
-- **解决方案 / Solutions**：用 **WebForms：打开解决方案（.sln）…** 从工作区列表或系统文件选择器打开 `.sln` 所在目录。Windows 资源管理器的右键入口可按下文安装。 / Open a solution directory from the workspace list or native file picker. The Explorer menu is optional.
+- **解决方案 / Solutions**：在原版 OpenIDEA 打开受信任的文件夹，项目树展示目录时，插件自动发现 `.sln`、`.slnx` 或 `.csproj` 并打开解决方案资源管理器。面板会记住上次选择，也可以从其工具栏切换。 / When the project tree displays a trusted folder in stock OpenIDEA, the plugin discovers `.sln`, `.slnx`, or `.csproj` files and opens Solution Explorer. Use its toolbar to switch entries.
 - **构建 / Build**：支持项目和解决方案构建、清理、重新生成。Safe Build 默认跳过 `BeforeBuild`，Full Build 执行标准构建。构建输出可实时查看，MSBuild 错误和警告可在 Problems 面板定位。 / Build projects or solutions, clean, and rebuild. Safe Build bypasses `BeforeBuild` by default. Full Build runs the standard targets. The plugin streams output and publishes MSBuild diagnostics to Problems.
 - **项目脚手架 / Scaffolding**：从项目树创建 `.aspx`、`.ascx` 或 `.ashx` 及配套文件，登记到传统 `.csproj`。需要可选的 `project.write` 权限。 / Create Web Forms, user controls, and generic handlers with their companion files and legacy `.csproj` entries. Requires the optional `project.write` permission.
 - **IIS Express**：支持 x86/x64、目录端口模式和 `applicationhost.config` 站点模式，Windows Job Object 管理启动会话及子进程退出。 / Supports x86/x64, directory/port and applicationhost site launches, with Windows Job Object lifetime management.

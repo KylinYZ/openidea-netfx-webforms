@@ -1,6 +1,6 @@
 id = "kylinyz.netfx-webforms"
 name = ".NET Framework & WebForms"
-version = "0.3.0"
+version = "0.3.1"
 description = "Develop, build, run, and debug .NET Framework 4.5–4.8 ASP.NET Web Forms projects in OpenIDEA with VS MSBuild, IIS Express (x86/x64), and netfxdbg."
 authors = ["kylinyz"]
 homepage = "https://github.com/KylinYZ/openidea-netfx-webforms"
@@ -12,15 +12,13 @@ engines.openidea = "^1.21"
 wasm = "dist/plugin.wasm"
 activation = [
     "on-language:webforms",
-    "on-language:csharp",
     "on-file:**/*.csproj",
     "on-file:**/*.sln",
+    "on-file:**/*.slnx",
     "on-view:webforms-panel",
     "on-view:iis-express-services",
-    "on-event:run-started",
-    "on-event:run-exited",
-    "on-event:files-changed",
-    "on-event:project-closed",
+    "on-view:webforms-solution-explorer",
+    "on-event:project-tree-expanded",
 ]
 
 [capabilities]
@@ -65,7 +63,7 @@ ownsWorkingDirectory = true
 ownsEnvironment = true
 ownsBeforeLaunch = true
 prepareCommand = "prepare-run-config"
-defaults = { launchMode = "directory", bitness = "auto", buildMode = "safe", configuration = "Debug", clrVersion = "v4.0", openBrowser = "true", startPath = "/" }
+defaults = { launchMode = "directory", bitness = "auto", outputEncoding = "default", buildMode = "safe", configuration = "Debug", clrVersion = "v4.0", openBrowser = "true", startPath = "/" }
 
 [[contributes.runConfigurations]]
 files = [
@@ -99,6 +97,12 @@ id = "iis-express-services"
 title = "IIS Express"
 icon = "icons/iis-express.svg"
 location = "services"
+
+[[contributes.views]]
+id = "webforms-solution-explorer"
+title = "Solution Explorer"
+icon = "module"
+location = "left"
 
 [[contributes.projectViewPanes]]
 id = "webforms-nested"
@@ -176,6 +180,16 @@ title = "WebForms: Open Solution (.sln)…"
 category = "WebForms"
 
 [[contributes.commands]]
+id = "open-dotnet-workspace"
+title = "WebForms: Open .NET Solution or Project…"
+category = "WebForms"
+
+[[contributes.commands]]
+id = "show-solution-explorer"
+title = "WebForms: Show Solution Explorer"
+category = "WebForms"
+
+[[contributes.commands]]
 id = "build-clean"
 title = "WebForms: Clean Current Web Project"
 category = "WebForms"
@@ -230,9 +244,9 @@ when = "(resourceExtname == .csproj || resourceExtname == .sln || resourceFilena
 
 [[contributes.menus]]
 menu = "projectView.context"
-command = "open-solution-workspace"
+command = "open-dotnet-workspace"
 submenu = ".NET WebForms"
-when = "resourceExtname == .sln && !resourceIsDir"
+when = "(resourceExtname == .sln || resourceExtname == .slnx || resourceExtname == .csproj) && !resourceIsDir"
 
 [[contributes.menus]]
 menu = "editor.context"
@@ -281,7 +295,11 @@ command = "health-check"
 
 [[contributes.menus]]
 menu = "tools"
-command = "open-solution-workspace"
+command = "open-dotnet-workspace"
+
+[[contributes.menus]]
+menu = "tools"
+command = "show-solution-explorer"
 
 [[contributes.menus]]
 menu = "tools"

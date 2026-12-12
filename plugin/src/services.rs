@@ -1,12 +1,13 @@
 use crate::WebFormsPlugin;
 use crate::run_config;
 use crate::scanner::{AppHostSite, WorkspaceScan, normalize_windows_path, url_port};
+use crate::solution_view;
 use openidea_plugin::details::{Details, Pane, Tab};
 use openidea_plugin::host::{self, Command, Project};
 use openidea_plugin::views::{Body, Button, TreeItem, View, ViewEvent, Viewport, Views};
 use openidea_plugin::{
-    ConsoleLinkRule, ConsoleRule, ContentTab, Error, Invocation, NotificationAction, NotificationLevel, PickItem,
-    RunConfigDraft, StatusItem,
+    ConsoleLinkRule, ConsoleRule, ContentTab, Error, Invocation, NotificationAction,
+    NotificationLevel, PickItem, RunConfigDraft, StatusItem,
 };
 use serde_json::{Value, json};
 use std::fmt::Write;
@@ -16,15 +17,23 @@ pub const PANEL: &str = "webforms-panel";
 pub const RELEASES_URL: &str = "https://github.com/KylinYZ/openidea-netfx-webforms/releases";
 pub const MIN_NETFXDBG_VERSION: (u32, u32, u32) = (0, 4, 0);
 pub const NETFXDBG_BROWSER_VERSION: DebuggerVersion = (0, 4, 1);
+pub const NETFXDBG_OUTPUT_ENCODING_VERSION: DebuggerVersion = (0, 4, 2);
 pub type DebuggerVersion = (u32, u32, u32);
 
 pub fn report_browser_error(error: &Error) {
-    let title = if is_chinese_locale() { "无法打开 IIS Express 站点" } else { "Could not open the IIS Express site" };
+    let title = if is_chinese_locale() {
+        "无法打开 IIS Express 站点"
+    } else {
+        "Could not open the IIS Express site"
+    };
     host::notify(NotificationLevel::Warning, title, &error.to_string());
 }
 
 pub(crate) fn is_chinese_locale() -> bool {
-    host::locale().split(['-', '_']).next().is_some_and(|language| language.eq_ignore_ascii_case("zh"))
+    host::locale()
+        .split(['-', '_'])
+        .next()
+        .is_some_and(|language| language.eq_ignore_ascii_case("zh"))
 }
 
 #[derive(Debug)]
@@ -49,7 +58,9 @@ pub fn parse_debugger_version(output: &str) -> Option<DebuggerVersion> {
     (parts.next().is_none() && words.next().is_none()).then_some(result)
 }
 
-pub(crate) fn check_debugger_version(output: Option<&str>) -> Result<DebuggerVersion, DebuggerVersionIssue> {
+pub(crate) fn check_debugger_version(
+    output: Option<&str>,
+) -> Result<DebuggerVersion, DebuggerVersionIssue> {
     match output.and_then(parse_debugger_version) {
         Some(version) if version >= MIN_NETFXDBG_VERSION => Ok(version),
         Some(version) => Err(DebuggerVersionIssue::TooOld(version)),
@@ -57,16 +68,20 @@ pub(crate) fn check_debugger_version(output: Option<&str>) -> Result<DebuggerVer
     }
 }
 
-pub fn ensure_debugger_version(plugin: &mut WebFormsPlugin, project: Option<&Project>) -> Result<(), Error> {
+pub fn ensure_debugger_version(
+    plugin: &mut WebFormsPlugin,
+    project: Option<&Project>,
+) -> Result<(), Error> {
     if plugin.debugger_version.is_some() {
         return Ok(());
     }
-    let probe = match host::run_command(&Command::new("netfxdbg").args(["--version"]), project, None) {
-        Ok(output) if output.status == Some(0) => check_debugger_version(Some(&output.stdout)),
-        Err(Error::Cancelled) => return Err(Error::Cancelled),
-        Err(Error::Denied(_)) => Err(DebuggerVersionIssue::PermissionDenied),
-        _ => Err(DebuggerVersionIssue::Unavailable),
-    };
+    let probe =
+        match host::run_command(&Command::new("netfxdbg").args(["--version"]), project, None) {
+            Ok(output) if output.status == Some(0) => check_debugger_version(Some(&output.stdout)),
+            Err(Error::Cancelled) => return Err(Error::Cancelled),
+            Err(Error::Denied(_)) => Err(DebuggerVersionIssue::PermissionDenied),
+            _ => Err(DebuggerVersionIssue::Unavailable),
+        };
     let issue = match probe {
         Ok(version) => {
             plugin.debugger_version = Some(version);
@@ -110,7 +125,8 @@ pub fn ensure_debugger_version(plugin: &mut WebFormsPlugin, project: Option<&Pro
                 NotificationAction::new(upgrade_label, "debugger-upgrade-guide"),
                 NotificationAction::new(panel_label, "open-panel"),
             ],
-        ).is_ok();
+        )
+        .is_ok();
     }
     Err(Error::Failed(reason))
 }
@@ -226,7 +242,10 @@ pub fn health(
         }
     }
     if let Some((major, minor, patch)) = plugin.debugger_version {
-        object.insert("netfxdbgVersion".into(), json!(format!("{major}.{minor}.{patch}")));
+        object.insert(
+            "netfxdbgVersion".into(),
+            json!(format!("{major}.{minor}.{patch}")),
+        );
     }
     plugin.environments.insert(key, env.clone());
     Ok(env)
@@ -293,13 +312,22 @@ pub(crate) fn health_report(env: &Value, scan: Option<&WorkspaceScan>) -> (Conte
     }
     for (entry, label) in &builds {
         let web_targets = match entry["hasWebTargets"].as_bool() {
-            Some(true) => tr(" (Web Application targets detected)", "（已检测到 Web 应用程序生成目标）"),
-            Some(false) => tr(" (Web Application targets missing)", "（缺少 Web 应用程序生成目标）"),
+            Some(true) => tr(
+                " (Web Application targets detected)",
+                "（已检测到 Web 应用程序生成目标）",
+            ),
+            Some(false) => tr(
+                " (Web Application targets missing)",
+                "（缺少 Web 应用程序生成目标）",
+            ),
             None => "",
         };
         writeln!(report, "- {label}{web_targets}").unwrap();
     }
-    if !env["msbuilds"].as_array().is_some_and(|builds| builds.iter().any(|build| build["hasWebTargets"] == true)) {
+    if !env["msbuilds"]
+        .as_array()
+        .is_some_and(|builds| builds.iter().any(|build| build["hasWebTargets"] == true))
+    {
         report.push_str(tr("\nIn Visual Studio Installer, select the ASP.NET and web development workload (ASP.NET 和 Web 开发) to install Microsoft.WebApplication.targets.\n", "\n请在 Visual Studio Installer 中勾选「ASP.NET 和 Web 开发」，安装 `Microsoft.WebApplication.targets`。\n"));
     }
 
@@ -309,11 +337,16 @@ pub(crate) fn health_report(env: &Value, scan: Option<&WorkspaceScan>) -> (Conte
         tool_label(&env["iisExpressX64"]).or_else(|| tool_label(&env["iisExpress"]["x64"])),
     ];
     for (bitness, executable) in ["x86", "x64"].into_iter().zip(&iis) {
-        let status = executable.as_deref().unwrap_or(tr("Executable not detected", "未检测到可执行文件"));
+        let status = executable
+            .as_deref()
+            .unwrap_or(tr("Executable not detected", "未检测到可执行文件"));
         writeln!(report, "- **{bitness}** — {status}").unwrap();
     }
 
-    report.push_str(tr("\n## .NET Framework 4.x Reference Assemblies\n\n", "\n## .NET Framework 4.x 引用程序集\n\n"));
+    report.push_str(tr(
+        "\n## .NET Framework 4.x Reference Assemblies\n\n",
+        "\n## .NET Framework 4.x 引用程序集\n\n",
+    ));
     let frameworks: Vec<_> = env["referenceAssemblies"]
         .as_array()
         .or_else(|| env["frameworks"].as_array())
@@ -322,7 +355,11 @@ pub(crate) fn health_report(env: &Value, scan: Option<&WorkspaceScan>) -> (Conte
         .filter_map(tool_label)
         .collect();
     let versions = if frameworks.is_empty() {
-        tr("None detected. Install the targeting packs required by the project.", "未检测到引用程序集。请安装项目所需的目标框架包。").into()
+        tr(
+            "None detected. Install the targeting packs required by the project.",
+            "未检测到引用程序集。请安装项目所需的目标框架包。",
+        )
+        .into()
     } else {
         frameworks.join(", ")
     };
@@ -353,8 +390,18 @@ pub(crate) fn health_report(env: &Value, scan: Option<&WorkspaceScan>) -> (Conte
         "以下结果来自 netfxdbg 的工具探测。Roslyn 能否启动并加载项目，请在 IDE 中打开 `.sln` 验证。\n\n",
     )));
     let (build_host, sdk10) = roslyn_readiness(env);
-    writeln!(report, "- **BuildHost-net472** — {}", if build_host { detected } else { missing }).unwrap();
-    writeln!(report, "- **.NET 10 SDK** — {}", if sdk10 { detected } else { missing }).unwrap();
+    writeln!(
+        report,
+        "- **BuildHost-net472** — {}",
+        if build_host { detected } else { missing }
+    )
+    .unwrap();
+    writeln!(
+        report,
+        "- **.NET 10 SDK** — {}",
+        if sdk10 { detected } else { missing }
+    )
+    .unwrap();
     if !build_host || !sdk10 {
         report.push_str(tr("In OpenIDEA, open Settings → Languages and frameworks → Language servers (设置 → 语言和框架 → 语言服务器), install Roslyn, and install the .NET 10 SDK.\n", "请在 OpenIDEA「设置 → 语言和框架 → 语言服务器」安装 Roslyn，并安装 .NET 10 SDK。\n"));
     }
@@ -367,14 +414,26 @@ pub(crate) fn health_report(env: &Value, scan: Option<&WorkspaceScan>) -> (Conte
                 writeln!(report, "- `{}`", solution.path).unwrap();
             }
         }
-        Some(_) => report.push_str(tr("No `.sln` files detected in the workspace.\n", "工作区中未检测到 `.sln` 文件。\n")),
-        None => report.push_str(tr("Open a workspace to check for `.sln` files.\n", "请打开工作区以检查 `.sln` 文件。\n")),
+        Some(_) => report.push_str(tr(
+            "No `.sln` files detected in the workspace.\n",
+            "工作区中未检测到 `.sln` 文件。\n",
+        )),
+        None => report.push_str(tr(
+            "Open a workspace to check for `.sln` files.\n",
+            "请打开工作区以检查 `.sln` 文件。\n",
+        )),
     }
 
-    report.push_str(tr("\n## Workspace WebForms Audit\n\n", "\n## 工作区 WebForms 项目检查\n\n"));
+    report.push_str(tr(
+        "\n## Workspace WebForms Audit\n\n",
+        "\n## 工作区 WebForms 项目检查\n\n",
+    ));
     if let Some(scan) = scan {
         if scan.projects.is_empty() {
-            report.push_str(tr("No WebForms projects detected.\n", "未检测到 WebForms 项目。\n"));
+            report.push_str(tr(
+                "No WebForms projects detected.\n",
+                "未检测到 WebForms 项目。\n",
+            ));
         }
         for project in &scan.projects {
             let framework = project
@@ -390,7 +449,10 @@ pub(crate) fn health_report(env: &Value, scan: Option<&WorkspaceScan>) -> (Conte
             if let Some(version) = project.target_framework.as_deref()
                 && !framework_installed(env, version)
             {
-                let package = format!("Microsoft.NETFramework.ReferenceAssemblies.net{}", version.trim_start_matches(['v', 'V']).replace('.', ""));
+                let package = format!(
+                    "Microsoft.NETFramework.ReferenceAssemblies.net{}",
+                    version.trim_start_matches(['v', 'V']).replace('.', "")
+                );
                 if chinese {
                     writeln!(report, "  - 缺少 {version} 引用程序集。请安装对应的目标框架包，或为项目添加 {package}。").unwrap();
                 } else {
@@ -407,7 +469,11 @@ pub(crate) fn health_report(env: &Value, scan: Option<&WorkspaceScan>) -> (Conte
                 }
             }
             if let Some(warning) = &project.before_build_warning {
-                let warning = if chinese { "BeforeBuild 可能改写 Web.config。可使用安全编译跳过该步骤。" } else { warning };
+                let warning = if chinese {
+                    "BeforeBuild 可能改写 Web.config。可使用安全编译跳过该步骤。"
+                } else {
+                    warning
+                };
                 writeln!(report, "  - {warning}").unwrap();
             }
         }
@@ -416,7 +482,10 @@ pub(crate) fn health_report(env: &Value, scan: Option<&WorkspaceScan>) -> (Conte
         for site in &scan.sites {
             if let Some(warning) = &site.mismatch_warning {
                 let warning = if chinese {
-                    format!("站点物理路径 `{}` 与项目目录不一致。请检查站点路径或使用「直接目录 + 端口」。", site.physical_path)
+                    format!(
+                        "站点物理路径 `{}` 与项目目录不一致。请检查站点路径或使用「直接目录 + 端口」。",
+                        site.physical_path
+                    )
                 } else {
                     warning.clone()
                 };
@@ -429,7 +498,10 @@ pub(crate) fn health_report(env: &Value, scan: Option<&WorkspaceScan>) -> (Conte
             }
         }
     } else {
-        report.push_str(tr("Open a workspace to audit projects and `applicationhost.config` paths.\n", "请打开工作区以检查项目和 `applicationhost.config` 路径。\n"));
+        report.push_str(tr(
+            "Open a workspace to audit projects and `applicationhost.config` paths.\n",
+            "请打开工作区以检查项目和 `applicationhost.config` 路径。\n",
+        ));
     }
 
     let iis_count = iis.iter().flatten().count();
@@ -446,9 +518,13 @@ pub(crate) fn health_report(env: &Value, scan: Option<&WorkspaceScan>) -> (Conte
     );
     let (msbuilds, packs) = (builds.len(), frameworks.len());
     let summary = if chinese {
-        format!("{title} — {msbuilds} 套 MSBuild、{iis_count}/2 个 IIS Express 可执行文件、{packs} 个 .NET Framework 目标框架包，{workspace}。\n")
+        format!(
+            "{title} — {msbuilds} 套 MSBuild、{iis_count}/2 个 IIS Express 可执行文件、{packs} 个 .NET Framework 目标框架包，{workspace}。\n"
+        )
     } else {
-        format!("{title} — {msbuilds} MSBuild installation(s), {iis_count}/2 IIS Express executables, {packs} .NET Framework targeting pack(s), {workspace}.\n")
+        format!(
+            "{title} — {msbuilds} MSBuild installation(s), {iis_count}/2 IIS Express executables, {packs} .NET Framework targeting pack(s), {workspace}.\n"
+        )
     };
     (
         ContentTab {
@@ -477,34 +553,63 @@ fn processes(project: Option<&Project>) -> Result<Value, Error> {
 
 pub fn sort_processes(rows: &mut [Value]) {
     let key = |row: &Value| {
-        let name = row["name"].as_str().unwrap_or_default().to_ascii_lowercase();
+        let name = row["name"]
+            .as_str()
+            .unwrap_or_default()
+            .to_ascii_lowercase();
         let priority = match name.trim_end_matches(".exe") {
             "iisexpress" => 0,
             "w3wp" => 1,
             _ => 2,
         };
-        (priority, row["site"].as_str().unwrap_or_default().to_ascii_lowercase(), name, row["pid"].as_u64().unwrap_or_default())
+        (
+            priority,
+            row["site"]
+                .as_str()
+                .unwrap_or_default()
+                .to_ascii_lowercase(),
+            name,
+            row["pid"].as_u64().unwrap_or_default(),
+        )
     };
     rows.sort_by_cached_key(key);
 }
 
 pub fn framework_installed(env: &Value, version: &str) -> bool {
-    env["frameworks"].as_array().filter(|versions| !versions.is_empty()).or_else(|| env["referenceAssemblies"].as_array()).into_iter().flatten().any(|entry| {
-        let installed = entry.as_str().or_else(|| entry["version"].as_str()).unwrap_or_default();
-        installed.trim_start_matches(['v', 'V']).eq_ignore_ascii_case(version.trim_start_matches(['v', 'V']))
-    })
+    env["frameworks"]
+        .as_array()
+        .filter(|versions| !versions.is_empty())
+        .or_else(|| env["referenceAssemblies"].as_array())
+        .into_iter()
+        .flatten()
+        .any(|entry| {
+            let installed = entry
+                .as_str()
+                .or_else(|| entry["version"].as_str())
+                .unwrap_or_default();
+            installed
+                .trim_start_matches(['v', 'V'])
+                .eq_ignore_ascii_case(version.trim_start_matches(['v', 'V']))
+        })
 }
 
 pub fn roslyn_readiness(env: &Value) -> (bool, bool) {
     (
         env["roslyn"]["buildHostNet472Found"].as_bool() == Some(true),
         env["roslyn"]["dotnetSdks"].as_array().is_some_and(|sdks| {
-            sdks.iter().any(|sdk| sdk.as_str().is_some_and(|version| version.starts_with("10.")))
+            sdks.iter().any(|sdk| {
+                sdk.as_str()
+                    .is_some_and(|version| version.starts_with("10."))
+            })
         }),
     )
 }
 
-pub fn attach(plugin: &mut WebFormsPlugin, project: Option<&Project>, pid: Option<u64>) -> Result<(), Error> {
+pub fn attach(
+    plugin: &mut WebFormsPlugin,
+    project: Option<&Project>,
+    pid: Option<u64>,
+) -> Result<(), Error> {
     let valid_pid = |pid: u64| (1..=u64::from(u32::MAX)).contains(&pid);
     if pid.is_some_and(|pid| !valid_pid(pid)) {
         return Err(Error::Failed("Invalid process ID.".into()));
@@ -532,8 +637,10 @@ pub fn attach(plugin: &mut WebFormsPlugin, project: Option<&Project>, pid: Optio
             let items: Vec<_> = rows
                 .iter()
                 .map(|(pid, row)| {
-                    let mut details: Vec<_> = ["bitness", "site", "appPool"].into_iter()
-                        .filter_map(|key| row[key].as_str().filter(|value| !value.is_empty())).collect();
+                    let mut details: Vec<_> = ["bitness", "site", "appPool"]
+                        .into_iter()
+                        .filter_map(|key| row[key].as_str().filter(|value| !value.is_empty()))
+                        .collect();
                     if row["isElevatedRequired"].as_bool() == Some(true) {
                         details.push("[Admin required]");
                     }
@@ -556,25 +663,41 @@ pub fn attach(plugin: &mut WebFormsPlugin, project: Option<&Project>, pid: Optio
         .iter()
         .find(|(candidate, _)| *candidate == pid)
         .map(|(_, row)| *row)
-        .ok_or_else(|| Error::NotFound(format!("PID {pid} is no longer listed. Refresh the process list.")))?;
+        .ok_or_else(|| {
+            Error::NotFound(format!(
+                "PID {pid} is no longer listed. Refresh the process list."
+            ))
+        })?;
     let field = |key: &str| metadata[key].as_str().filter(|value| !value.is_empty());
     let name = field("name").unwrap_or("Unknown process");
     let bitness = field("bitness").unwrap_or("Unknown");
     if metadata["isElevatedRequired"].as_bool() == Some(true) {
         let app_pool = field("appPool").unwrap_or("Unknown");
-        let instructions = format!("Restart OpenIDEA as Administrator, then retry attaching to w3wp.exe (PID {pid}, AppPool {app_pool}).");
-        let mut guidance = format!("{instructions}\nProcess: {name}\nBitness: {bitness}\nSite: {}\n", field("site").unwrap_or("Unknown"));
+        let instructions = format!(
+            "Restart OpenIDEA as Administrator, then retry attaching to w3wp.exe (PID {pid}, AppPool {app_pool})."
+        );
+        let mut guidance = format!(
+            "{instructions}\nProcess: {name}\nBitness: {bitness}\nSite: {}\n",
+            field("site").unwrap_or("Unknown")
+        );
         if let Some(command_line) = field("commandLine") {
             writeln!(guidance, "Command line: {command_line}").unwrap();
         }
         let _ = host::output_append("WebForms", &guidance);
-        host::notify(NotificationLevel::Warning, "Administrator Required", &instructions);
+        host::notify(
+            NotificationLevel::Warning,
+            "Administrator Required",
+            &instructions,
+        );
         return Ok(());
     }
     let args = run_config::attach_args(pid);
     match host::start_run("netfx-attach", &args[1..], true) {
-        Ok(_) => host::notify(NotificationLevel::Info, "Attach to Process",
-            &format!("Attaching netfxdbg debugger to {name} (PID {pid}, {bitness})…")),
+        Ok(_) => host::notify(
+            NotificationLevel::Info,
+            "Attach to Process",
+            &format!("Attaching netfxdbg debugger to {name} (PID {pid}, {bitness})…"),
+        ),
         Err(Error::NotFound(_)) => {
             let root = project.map(Project::root).transpose()?.unwrap_or_default();
             let key = format!("attach-config:{}:{pid}", normalize_windows_path(&root));
@@ -584,13 +707,21 @@ pub fn attach(plugin: &mut WebFormsPlugin, project: Option<&Project>, pid: Optio
                 name: format!("Attach PID {pid} ({name})"),
                 command: Some("netfxdbg".into()),
                 args,
-                params: vec![("launchMode".into(), "attach".into()), ("attachPid".into(), pid.to_string()), ("buildMode".into(), "none".into())],
+                params: vec![
+                    ("launchMode".into(), "attach".into()),
+                    ("attachPid".into(), pid.to_string()),
+                    ("buildMode".into(), "none".into()),
+                ],
                 ..Default::default()
             };
             let id = host::upsert_run_configuration(&draft)?;
             host::storage::set(&key, &id)?;
             host::open_edit_configurations(Some(&id))?;
-            host::notify(NotificationLevel::Info, "Attach to Process", &format!("Click Debug in the saved configuration to attach to {name} (PID {pid})."));
+            host::notify(
+                NotificationLevel::Info,
+                "Attach to Process",
+                &format!("Click Debug in the saved configuration to attach to {name} (PID {pid})."),
+            );
         }
         Err(error) => return Err(error),
     }
@@ -608,6 +739,31 @@ impl Views for WebFormsPlugin {
         _viewport: Option<Viewport>,
         ctx: &Invocation,
     ) -> Result<View, Error> {
+        if view == solution_view::ID {
+            let open = Button::new(
+                "open-entry",
+                if is_chinese_locale() {
+                    "打开 .NET 解决方案或项目…"
+                } else {
+                    "Open .NET Solution or Project…"
+                },
+            )
+            .icon("folder");
+            let Some(project) = ctx.project() else {
+                let message = if is_chinese_locale() {
+                    "选择 .sln、.slnx 或 .csproj 文件以开始。"
+                } else {
+                    "Select a .sln, .slnx or .csproj file to get started."
+                };
+                return Ok(View::message(message).button(open));
+            };
+            let root = project.root()?;
+            let entry = solution_view::saved_entry(&project, &root)?;
+            return Ok(self
+                .solution_view(&root)
+                .render_for_entry(&project, entry.as_deref())
+                .button(open));
+        }
         if view != SERVICES {
             return Ok(View::message(
                 "Open the WebForms panel to view workspace data.",
@@ -665,6 +821,54 @@ impl Views for WebFormsPlugin {
     fn handle(&mut self, view: &str, event: ViewEvent, ctx: &Invocation) -> Result<(), Error> {
         let project = ctx.project();
         match (view, event) {
+            (solution_view::ID, ViewEvent::Button(button)) if button == "open-entry" => {
+                match self.open_dotnet_workspace(project.as_ref(), None) {
+                    Err(Error::Cancelled) => Ok(()),
+                    result => result,
+                }
+            }
+            (solution_view::ID, ViewEvent::Button(button)) if button == "refresh" => {
+                if let Some(project) = project {
+                    self.solution_view(&project.root()?).invalidate_entries();
+                }
+                host::refresh_view(solution_view::ID);
+                Ok(())
+            }
+            (solution_view::ID, event) => {
+                let Some(project) = project else {
+                    return Ok(());
+                };
+                let expanded = matches!(&event, ViewEvent::Expand(_));
+                match event {
+                    ViewEvent::Expand(key) | ViewEvent::Collapse(key) => {
+                        let root = project.root()?;
+                        // The host can deliver a click from the old tree before the new instance renders.
+                        self.solution_view(&root)
+                            .update_expansion(&root, key, expanded);
+                        host::refresh_view(solution_view::ID);
+                    }
+                    ViewEvent::Activate(key) => {
+                        let state = self.solution_view(&project.root()?);
+                        let result = match state.candidate(&project, &key) {
+                            Ok(Some(path)) => {
+                                return self.open_dotnet_workspace(Some(&project), Some(path));
+                            }
+                            Ok(None) => state.activate(&project, &key),
+                            Err(error) => Err(error),
+                        };
+                        if let Err(error) = result {
+                            host::confirm(
+                                "Could not open solution item",
+                                &format!(
+                                    "{error}\n\nCheck the file and workspace location, then refresh Solution Explorer."
+                                ),
+                            )?;
+                        }
+                    }
+                    _ => {}
+                }
+                Ok(())
+            }
             ("iis-express", ViewEvent::Message(raw)) => {
                 let message = parse_message(&raw)?;
                 if message["type"] != "request-context" {
@@ -860,7 +1064,9 @@ fn panel(
                 task.report(0, None, Some("Checking WebForms environment…"));
                 let env = match health(plugin, project, false) {
                     Err(Error::Cancelled) => return Err(Error::Cancelled),
-                    result => Some(result.unwrap_or_else(|error| json!({"debuggerError": error.to_string()}))),
+                    result => Some(
+                        result.unwrap_or_else(|error| json!({"debuggerError": error.to_string()})),
+                    ),
                 };
                 task.report(1, None, Some("Listing processes…"));
                 let processes = match processes(project) {
@@ -873,9 +1079,11 @@ fn panel(
                     "locale": host::locale(), "processes": processes, "env": env}),
                 )
             }
-            "scan-workspace" => scan_workspace(plugin, project.ok_or_else(|| {
-                Error::NotFound("Open a WebForms workspace first.".into())
-            })?),
+            "scan-workspace" => scan_workspace(
+                plugin,
+                project
+                    .ok_or_else(|| Error::NotFound("Open a WebForms workspace first.".into()))?,
+            ),
             "edit-run-configs" => host::open_edit_configurations(None),
             "refresh-ps" => {
                 let _task = host::begin_task("Discovering IIS Express processes…", true);
@@ -922,7 +1130,10 @@ fn panel(
                 }
             }
             "build-solution" => plugin.build_solution(
-                project.ok_or_else(|| Error::NotFound("Open a WebForms workspace first.".into()))?, None),
+                project
+                    .ok_or_else(|| Error::NotFound("Open a WebForms workspace first.".into()))?,
+                None,
+            ),
             "attach-pid" => attach(
                 plugin,
                 project,

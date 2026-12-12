@@ -1,0 +1,20 @@
+<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup>
+    <Compile Include="Plain.cs" />
+    <None Include="Notes.txt"><Custom><Link>Wrong.txt</Link></Custom></None>
+    <Compile Include="..\Shared\Original.cs">
+      <Link>Virtual\Visible &amp; Renamed.cs</Link>
+    </Compile>
+    <Compile Include="..\Shared\Original.cs" Link="Virtual\Alias.cs" />
+    <Compile Include="..\Shared\Missing.cs"><Link>Virtual\Missing.cs</Link></Compile>
+    <Compile Include="../../Outside.cs" Link="Outside.cs" />
+    <Compile Include="$(Unknown)\*.cs" />
+    <Reference Include="System.Web" />
+    <Reference Include="Newtonsoft.Json, Version=13.0.0.0">
+      <HintPath>..\packages\Newtonsoft.Json.13.0.3\lib\net40\Newtonsoft.Json.dll</HintPath>
+    </Reference>
+    <ProjectReference Include="..\Library\Library.csproj" />
+    <PackageReference Include="Example.Package" Version="1.0" />
+  </ItemGroup>
+  <Target Name="BeforeBuild"><ItemGroup><Compile Include="Generated.cs" /></ItemGroup></Target>
+</Project>

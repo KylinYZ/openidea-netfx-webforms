@@ -1,0 +1,19 @@
+Microsoft Visual Studio Solution File, Format Version 12.00
+# Visual Studio Version 17
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Portal (Web)", "Portal.csproj", "{4C33BC55-2D7C-4B5B-8629-8B2C0AA995D1}"
+EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "Nested", "Nested", "{18E6D983-9FFA-47C0-802F-59F0D87D0116}"
+EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "Apps", "Apps", "{842B28A6-7334-473D-829B-8BE7907AC52C}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Library", "..\Library\Library.csproj", "{F3B6F7D4-F20A-4A6A-9D91-573FA870493A}"
+EndProject
+Global
+	GlobalSection(NestedProjects) = preSolution
+		{4c33bc55-2d7c-4b5b-8629-8b2c0aa995d1} = {18E6D983-9FFA-47C0-802F-59F0D87D0116}
+		{18e6d983-9ffa-47c0-802f-59f0d87d0116} = {842B28A6-7334-473D-829B-8BE7907AC52C}
+	EndGlobalSection
+	GlobalSection(Other) = postSolution
+		{4C33BC55-2D7C-4B5B-8629-8B2C0AA995D1} = {842B28A6-7334-473D-829B-8BE7907AC52C}
+	EndGlobalSection
+EndGlobal

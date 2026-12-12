@@ -71,6 +71,7 @@ impl Defaults {
             ),
             ("clrVersion", "v4.0".into()),
             ("bitness", self.bitness.clone()),
+            ("outputEncoding", "default".into()),
             ("buildMode", self.build_mode.clone()),
             ("configuration", self.configuration.clone()),
             ("msbuildPath", self.msbuild.clone()),
@@ -130,6 +131,9 @@ fn launch_args(params: &Params, resolved: &str) -> Vec<String> {
         ]);
     }
     args.extend(["--clr".into(), params["clrVersion"].clone()]);
+    if params["outputEncoding"] != "default" {
+        args.extend(["--output-encoding".into(), params["outputEncoding"].clone()]);
+    }
     args
 }
 
@@ -258,7 +262,23 @@ pub fn prepare_run_config(
     if !matches!(mode, "run" | "debug") {
         return Err(Error::Failed(format!("Unknown launch mode: {mode}")));
     }
+    let chinese = crate::services::is_chinese_locale;
+    let encoding = params["outputEncoding"].as_str();
+    if !matches!(encoding, "default" | "gbk" | "utf-8") {
+        return Err(Error::Failed(if chinese() {
+            "请在 IIS Express 启动配置中选择默认、GBK 或 UTF-8 输出编码。".into()
+        } else {
+            "Choose Default, GBK, or UTF-8 output encoding in the IIS Express launch configuration.".into()
+        }));
+    }
     crate::services::ensure_debugger_version(plugin, project.as_ref())?;
+    if encoding != "default" && plugin.debugger_version < Some(crate::services::NETFXDBG_OUTPUT_ENCODING_VERSION) {
+        return Err(Error::Failed(if chinese() {
+            "IIS Express 输出编码需要 netfxdbg 0.4.2 或更高版本。请更新 netfxdbg，或将此配置的输出编码设为默认。".into()
+        } else {
+            "IIS Express output encoding requires netfxdbg 0.4.2 or later. Update netfxdbg or set this configuration's output encoding to Default.".into()
+        }));
+    }
     if params["buildMode"] != "none" {
         build(
             plugin,
