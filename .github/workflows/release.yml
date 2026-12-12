@@ -191,7 +191,6 @@ jobs:
             '# Registration draft. Review against the current community registry schema.',
             '# Signed packages require a separately registered publisher public key.',
             "repository = `"$repository`"",
-            'suggest = ["*.sln", "*.csproj", "Web.config"]',
             '',
             '[[versions]]',
             "version = `"$env:PLUGIN_VERSION`"",

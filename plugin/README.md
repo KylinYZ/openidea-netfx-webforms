@@ -1,6 +1,6 @@
 # .NET Framework & WebForms for OpenIDEA
 
-`kylinyz.netfx-webforms` 0.3.1 支持在 Windows 上用 OpenIDEA 插件 API 1.21 开发 .NET Framework 4.5–4.8 ASP.NET Web Forms 应用，需要 `netfxdbg >= 0.4.0`。
+`kylinyz.netfx-webforms` 0.3.2 支持在 Windows 上用 OpenIDEA 插件 API 1.21 开发 .NET Framework 4.5–4.8 ASP.NET Web Forms 应用，需要 `netfxdbg >= 0.4.0`。
 
 IIS Express 配置的「输出编码」可选择默认、GBK 或 UTF-8。显式选择 GBK 或 UTF-8 需要 `netfxdbg >= 0.4.2`。调试控制台直接接收解码后的文本。使用「运行」启动时，`netfxdbg` 将显式编码的输出转为 UTF-8，OpenIDEA 的全局控制台默认编码应设为 UTF-8。
 

@@ -6,7 +6,7 @@
 
 Develop, build, run, and debug **.NET Framework 4.5–4.8 ASP.NET WebForms** on Windows with OpenIDEA. This project combines the MIT-licensed `netfxdbg` debugger with the `kylinyz.netfx-webforms` plugin.
 
-当前版本为插件 `0.3.1` 与调试工具 `netfxdbg 0.4.2`。 / Current versions are plugin `0.3.1` and `netfxdbg 0.4.2`.
+当前版本为插件 `0.3.2` 与调试工具 `netfxdbg 0.4.2`。 / Current versions are plugin `0.3.2` and `netfxdbg 0.4.2`.
 
 ## 功能 / Features
 
@@ -109,7 +109,9 @@ DAP 支持 `attach`（`processId`）和插件使用的 `launch`（`program: "net
 
 插件不执行任意 shell 命令，仅通过受限的 `process:netfxdbg` 启动工具。CLI 使用参数列表启动已发现且经过路径白名单校验的 MSBuild、IIS Express 等工具，校验项目边界并拒绝路径链接越界。项目构建、运行和调试本身会执行项目代码，须只打开可信项目；Full Build 可执行 `BeforeBuild`。 / The plugin has no arbitrary shell execution capability. The CLI uses argument-list process launches, tool path allowlists and project boundary checks. Building, running or debugging executes project code: use trusted projects. Full Build may run `BeforeBuild`.
 
-必需权限为 `project.read`、`storage`、`events` 和 `process:netfxdbg`。`editor.read`、`net:127.0.0.1`、`net:localhost` 用于编辑器上下文和本地站点探测。使用 **新建 WebForms 项** 时才需授予可选的 `project.write`。 / Required capabilities cover workspace reads, preferences, events, and the tool process. Optional capabilities support editor context and local readiness checks. Grant `project.write` to use the New WebForms Item wizard. [第三方依赖 / Third-party dependencies](debugger/THIRD-PARTY.md)
+`process:netfxdbg` 用于查找构建工具、执行 MSBuild、启动 IIS Express 和调试 .NET Framework。其他必需权限 `project.read`、`storage` 和 `events` 用于读取工作区、保存首选项和同步项目状态。 / `process:netfxdbg` discovers build tools, runs MSBuild, starts IIS Express, and debugs .NET Framework. The other required capabilities, `project.read`, `storage`, and `events`, support workspace reads, preferences, and project updates.
+
+可选权限 `net:127.0.0.1` 和 `net:localhost` 用于本机端口和 IIS Express 站点就绪检查。`editor.read` 用于配套文件导航，`project.write` 用于 **新建 WebForms 项** 及其 `.csproj` 登记。 / Optional `net:127.0.0.1` and `net:localhost` check local ports and IIS Express readiness. `editor.read` supports companion-file navigation. `project.write` supports the New WebForms Item wizard and its `.csproj` updates. [第三方依赖 / Third-party dependencies](debugger/THIRD-PARTY.md)
 
 ## 构建和测试 / Building and testing
 

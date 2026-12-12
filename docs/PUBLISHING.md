@@ -1,6 +1,6 @@
 # 发布手册 / Publishing runbook
 
-本手册覆盖 `kylinyz.netfx-webforms` 插件、`netfxdbg` CLI 和社区市场登记。目标版本为插件 `0.3.0` 与 `netfxdbg 0.4.1`。发布负责人按以下步骤配置签名、创建 Tag、提交市场 PR，并按需发布 NuGet 工具。
+本手册覆盖 `kylinyz.netfx-webforms` 插件、`netfxdbg` CLI 和社区市场登记。发布负责人按以下步骤配置签名、创建 Tag、提交市场 PR，并按需发布 NuGet 工具。
 
 The workflow runs the debugger and plugin tests, then packages the CLI bundle, NuGet tool, plugin archive and marketplace registration draft. Versioned filenames and URLs come from `plugin/plugin.toml`, `debugger/src/NetFxDbg.Cli/NetFxDbg.Cli.csproj` and the pushed tag. A release tag must equal `v` followed by the plugin manifest version. Run repository-relative commands from the repository root.
 
@@ -42,7 +42,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Signing secret configuration failed.' }
 
 ## 2. 打 Tag 并生成 Release
 
-确认本地测试、`openidea-plugin check plugin`、打包后的检查和 main 分支 CI 全部通过。发布负责人随后创建与 `plugin.toml` 一致的 Tag。本次目标 Tag 为 `v0.3.0`。以下命令在仓库根目录可单独执行，自动读取清单版本并在关键命令失败时停止。
+确认本地测试、`openidea-plugin check plugin`、打包后的检查和 main 分支 CI 全部通过。发布负责人随后创建与 `plugin.toml` 一致的 Tag。以下命令在仓库根目录可单独执行，自动读取清单版本并在关键命令失败时停止。
 
 ```powershell
 $ErrorActionPreference = 'Stop'
@@ -64,7 +64,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Pushing release tag failed.' }
 2. 运行调试器和插件全部测试、JavaScript 语法检查、插件构建和清单检查。
 3. Release 发布 `netfxdbg`、打包 NuGet 工具并核对实际 CLI 版本。
 4. 使用可选 Secret 签名插件，执行 `openidea-plugin check`。
-5. 生成 `kylinyz.netfx-webforms.marketplace.toml`，填入 GitHub Release 下载 URL、实测 SHA-256 和建议文件模式。
+5. 生成 `kylinyz.netfx-webforms.marketplace.toml`，填入 GitHub Release 下载 URL 和实测 SHA-256。
 6. 为所有产物生成 `SHA256SUMS.txt`，创建 GitHub Release 并上传资产。
 
 正式 Tag 会创建 GitHub Release。`workflow_dispatch` 可手动运行相同的测试与打包，资产保存到该运行的 `release-assets` artifact。手动分支运行生成的市场草稿使用预计 Tag 的 URL，提交市场前需要对应 Release 实际存在。
@@ -77,7 +77,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Pushing release tag failed.' }
 
 1. Fork `l0ng-ai/openidea-plugins` 并创建工作分支。
 2. 登记发布者 `kylinyz` 与第 1 步得到的公钥，声明其对 `kylinyz.*` 插件 ID 前缀的所有权，并按仓库要求关联可变更该登记的 GitHub 账号。
-3. 首次登记时，将 Release 中的 `kylinyz.netfx-webforms.marketplace.toml` 复制为市场仓库的 `plugins/kylinyz.netfx-webforms.toml`。草稿包含顶层 `repository`、`suggest` 和一个 `[[versions]]` 条目，其中 `version` 为插件版本，`package` 为下载 URL，`sha256` 为插件包的 SHA-256。已有登记时，保留原有配置及版本记录，只追加新版本的 `[[versions]]` 条目。提交前核对下载 URL 与 SHA-256。
+3. 首次登记时，将 Release 中的 `kylinyz.netfx-webforms.marketplace.toml` 复制为市场仓库的 `plugins/kylinyz.netfx-webforms.toml`。草稿包含顶层 `repository` 和一个 `[[versions]]` 条目，其中 `version` 为插件版本，`package` 为下载 URL，`sha256` 为插件包的 SHA-256。已有登记时，保留原有配置及版本记录，只追加新版本的 `[[versions]]` 条目。提交前核对下载 URL 与 SHA-256。
 4. 向上游仓库提交 PR。PR 描述应包含 Release URL、已登记公钥来源、权限与自动更新说明。
 5. 等待维护者审查和 CI 检查，通过后确认市场索引已收录并能安装。
 
