@@ -168,6 +168,7 @@ jobs:
               openidea-plugin pack plugin --key $tempKeyFile --publisher $publisher --out $archive
             }
             if ($LASTEXITCODE -ne 0) { throw 'Plugin packaging failed.' }
+            ./plugin/scripts/check-package-licenses.ps1 -Archive $archive
             openidea-plugin check $archive
             if ($LASTEXITCODE -ne 0) { throw 'Packed plugin validation failed.' }
           } finally {
