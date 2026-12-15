@@ -1,6 +1,6 @@
 id = "kylinyz.netfx-webforms"
 name = ".NET Framework & WebForms"
-version = "0.3.3"
+version = "0.3.4"
 description = "Develop, build, run, and debug .NET Framework 4.5–4.8 ASP.NET Web Forms projects in OpenIDEA with VS MSBuild, IIS Express (x86/x64), and netfxdbg."
 authors = ["kylinyz"]
 homepage = "https://github.com/KylinYZ/openidea-netfx-webforms"
@@ -23,9 +23,13 @@ activation = [
 
 [capabilities]
 required = ["project.read", "storage", "events", "process:netfxdbg"]
-optional = ["editor.read", "net:127.0.0.1", "net:localhost", "project.write"]
+optional = ["process:ipconfig.exe", "editor.read", "net:127.0.0.1", "net:localhost", "project.write", "run.output", 'fs.read:C:\Program Files\IIS Express\config\templates\PersonalWebServer\applicationhost.config', 'fs.read:C:\Program Files (x86)\IIS Express\config\templates\PersonalWebServer\applicationhost.config']
 
 [capabilities.reasons]
+"process:ipconfig.exe" = "Read Windows network adapter IPv4 addresses when LAN access is enabled."
+"run.output" = "Identify IIS Express address registration and port errors during LAN startup."
+'fs.read:C:\Program Files\IIS Express\config\templates\PersonalWebServer\applicationhost.config' = "Read the installed IIS Express template for LAN startup."
+'fs.read:C:\Program Files (x86)\IIS Express\config\templates\PersonalWebServer\applicationhost.config' = "Read the installed 32-bit IIS Express template for LAN startup."
 "project.read" = "Read solutions, Web Forms project files, and IIS Express site configuration in the workspace."
 "project.write" = "Create Web Forms item files (.aspx/.ascx/.ashx, code-behind, designer) and register them in the owning .csproj when you run New WebForms Item."
 storage = "Store Web Forms preferences, tool path overrides, and recently selected sites."
@@ -63,7 +67,7 @@ ownsWorkingDirectory = true
 ownsEnvironment = true
 ownsBeforeLaunch = true
 prepareCommand = "prepare-run-config"
-defaults = { launchMode = "directory", bitness = "auto", outputEncoding = "default", buildMode = "safe", configuration = "Debug", clrVersion = "v4.0", openBrowser = "true", startPath = "/" }
+defaults = { launchMode = "directory", allowLan = "false", bitness = "auto", outputEncoding = "default", buildMode = "safe", configuration = "Debug", clrVersion = "v4.0", openBrowser = "true", startPath = "/" }
 
 [[contributes.runConfigurations]]
 files = [

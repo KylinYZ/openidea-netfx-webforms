@@ -1,4 +1,4 @@
-use crate::WebFormsPlugin;
+use crate::{WebFormsPlugin, lan_launch};
 use crate::scanner::{
     WebFormsProject, WorkspaceScan, directory, join_path, normalize_windows_path,
 };
@@ -61,6 +61,8 @@ impl Defaults {
                 web.map(|web| web.web_dir.clone()).unwrap_or_default(),
             ),
             ("launchMode", "directory".into()),
+            ("allowLan", "false".into()),
+            ("lanAddress", String::new()),
             ("appHostConfig", String::new()),
             ("siteName", String::new()),
             (
@@ -113,9 +115,11 @@ fn bitness(value: &str, web: Option<&WebFormsProject>) -> Result<&'static str, E
     }
 }
 
-fn launch_args(params: &Params, resolved: &str) -> Vec<String> {
+fn launch_args(params: &Params, resolved: &str, lan_config: Option<String>) -> Vec<String> {
     let mut args = vec!["run".into(), "--bitness".into(), resolved.into()];
-    if params["launchMode"] == "applicationhost" {
+    if let Some(config) = lan_config {
+        args.extend(["--config".into(), config, "--site".into(), lan_launch::SITE.into()]);
+    } else if params["launchMode"] == "applicationhost" {
         args.extend([
             "--config".into(),
             params["appHostConfig"].clone(),
@@ -214,6 +218,7 @@ pub fn prepare_run_config(
             "Choose CLR v4.0 for .NET Framework WebForms.".into(),
         ));
     }
+    let mut lan = None;
     let base = match params["launchMode"].as_str() {
         "directory" => {
             if params["webDir"].is_empty() {
@@ -230,6 +235,13 @@ pub fn prepare_run_config(
                         "Edit the run configuration and enter an IIS Express port from 1 to 65535 in Direct Directory + Port mode.".into()
                     })
                 })?;
+            if params["allowLan"] == "true" {
+                let address = lan_launch::parse_address(&params["lanAddress"])
+                    .inspect_err(lan_launch::report_config_failure)?;
+                lan_launch::validate_current_address(project.as_ref(), address)
+                    .inspect_err(lan_launch::report_config_failure)?;
+                lan = Some((address, port));
+            }
             Some(format!("http://localhost:{port}"))
         }
         "applicationhost" => {
@@ -279,6 +291,9 @@ pub fn prepare_run_config(
             "IIS Express output encoding requires netfxdbg 0.4.2 or later. Update netfxdbg or set this configuration's output encoding to Default.".into()
         }));
     }
+    let lan_config = lan.map(|(address, port)| lan_launch::prepare(
+        plugin, project.as_ref(), snapshot.id.as_deref().unwrap_or_default(), resolved, &params["webDir"], address, port,
+    )).transpose().inspect_err(lan_launch::report_config_failure)?;
     if params["buildMode"] != "none" {
         build(
             plugin,
@@ -291,9 +306,17 @@ pub fn prepare_run_config(
             Some(&task),
         )?;
     }
-    let mut args = launch_args(&params, resolved);
+    if lan_config.is_some() {
+        // Optional: a launch still works if the user hasn't granted diagnostic output.
+        let _ = host::subscribe(openidea_plugin::EventKind::RunOutput);
+    }
+    let mut args = launch_args(&params, resolved, lan_config);
     let cwd = (!params["webDir"].is_empty()).then(|| params["webDir"].clone());
     let url = launch_url(base, &params["startPath"]);
+    let lan_url = lan.and_then(|(address, port)| {
+        let start = &params["startPath"];
+        launch_url(Some(format!("http://{address}:{port}")), if crate::services::http_url(start) { "/" } else { start })
+    });
     let open_browser = params["openBrowser"] == "true";
     let supports_browser = plugin.debugger_version >= Some(crate::services::NETFXDBG_BROWSER_VERSION);
     if open_browser && let Some(url) = &url {
@@ -310,6 +333,7 @@ pub fn prepare_run_config(
     }
     params.insert("resolvedBitness".into(), resolved.into());
     params.insert("launchUrl".into(), url.clone().unwrap_or_default());
+    params.insert("lanUrl".into(), lan_url.clone().unwrap_or_default());
     if let Some(id) = snapshot.id.filter(|id| !id.is_empty()) {
         plugin.prepared.insert(
             id,
@@ -319,6 +343,8 @@ pub fn prepare_run_config(
                 args: args.clone(),
                 url,
                 open_browser_on_run_started: open_browser && !supports_browser,
+                lan_startup: lan_url.as_ref().map(|_| lan_launch::StartupOutput::default()),
+                lan_url,
             },
         );
     }

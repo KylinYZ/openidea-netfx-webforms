@@ -50,6 +50,8 @@ dt, .muted { color: var(--muted); }
 .resolution { align-self: end; padding-block-end: 3px; }
 .badge { display: inline-block; padding: 3px 8px; border-radius: 4px; background: color-mix(in srgb, var(--accent) 11%, var(--elevated)); color: var(--strong); font-family: var(--mono); overflow-wrap: anywhere; }
 .target { overflow-wrap: anywhere; }
+.lan-url { display: grid; gap: 4px; min-width: 0; }
+#detect-lan-status { overflow-wrap: anywhere; }
 .error { color: var(--danger); }
 [aria-invalid="true"] { border-color: var(--danger) !important; }
 dialog { max-width: min(440px, calc(100% - 24px)); padding: 16px; border: 1px solid var(--line); border-radius: 7px; color: var(--ink); background: var(--elevated); }

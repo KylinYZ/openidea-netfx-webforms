@@ -876,6 +876,18 @@ impl Views for WebFormsPlugin {
                 }
                 let task = host::begin_task("Loading IIS Express context…", true);
                 let requested = message["projectRoot"].as_str();
+                if message["type"] == "detect-lan-addresses" {
+                    let Some(request_id) = message["requestId"].as_str().filter(|id| id.len() <= 64) else {
+                        return Ok(());
+                    };
+                    let result = match crate::lan_launch::detect_addresses(project.as_ref()) {
+                        Ok(addresses) => json!({"addresses": addresses.into_iter()
+                            .filter(|entry| !entry.address.is_link_local()).collect::<Vec<_>>()}),
+                        Err(Error::Denied(_)) => json!({"error": "permission"}),
+                        Err(_) => json!({"error": "unavailable"}),
+                    };
+                    return post(view, &json!({"type": "lan-addresses", "requestId": request_id, "result": result}));
+                }
                 let matching = project
                     .filter(|project| {
                         requested.is_none_or(|root| {

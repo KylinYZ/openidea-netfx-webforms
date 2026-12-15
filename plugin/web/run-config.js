@@ -17,6 +17,23 @@
     'CLR version': 'CLR 版本',
     'Web project directory': 'Web 项目目录',
     'IIS Express port (1–65535)': 'IIS Express 端口（1–65535）',
+    'Allow LAN access': '允许局域网访问',
+    'Local IPv4 address': '本机 IPv4 地址',
+    'Detected network adapters': '检测到的网卡',
+    'Detect again': '重新检测',
+    'Detecting local IPv4 addresses…': '正在检测本机 IPv4 地址…',
+    'Choose the adapter connected to the same network as the other device.': '请选择与其他设备处在同一网络的网卡。',
+    'Select an IPv4 address': '选择 IPv4 地址',
+    'The saved IPv4 address was not detected. Select a current address or enter it manually.': '未检测到已保存的 IPv4 地址。请选择当前地址，或手动填写。',
+    'No LAN IPv4 address was detected. Check your network connection or enter the address manually.': '未检测到可用的局域网 IPv4。请检查网络连接，或手动填写地址。',
+    'Allow ipconfig.exe in the WebForms plugin permissions and detect again, or enter the IPv4 address manually.': '请在 WebForms 插件权限中允许 ipconfig.exe 后重新检测，也可以手动填写 IPv4。',
+    'Could not detect local IPv4 addresses. Detect again or enter the address manually.': '无法检测本机 IPv4。请重新检测，或手动填写地址。',
+    'Address for other devices': '同网设备访问地址',
+    'Copy address': '复制地址',
+    'Address copied.': '地址已复制。',
+    'Could not copy the address automatically. Press Ctrl+C to copy the selected address.': '无法自动复制地址。已选中地址，请按 Ctrl+C 复制。',
+    'Enter a valid IPv4 address for your network adapter.': '请输入有效的本机网卡 IPv4 地址。',
+    'IIS Express config generated at launch': '启动时生成 IIS Express 配置',
     'applicationhost.config path': 'applicationhost.config 路径',
     'Discovered sites': '已发现的站点',
     'Site name': '站点名称',
@@ -63,11 +80,12 @@
   const defaults = {
     projectPath: '', webDir: '', launchMode: 'directory', attachPid: '', appHostConfig: '', siteName: '',
     port: '', clrVersion: 'v4.0', bitness: 'auto', outputEncoding: 'default', buildMode: 'safe', configuration: 'Debug',
-    msbuildPath: '', openBrowser: 'true', startPath: '/',
+    msbuildPath: '', openBrowser: 'true', startPath: '/', allowLan: 'false', lanAddress: '',
   };
   const choices = {
     launchMode: ['directory', 'applicationhost', 'attach'], clrVersion: ['v4.0'], bitness: ['auto', 'x86', 'x64'],
     outputEncoding: ['default', 'gbk', 'utf-8'],
+    allowLan: ['true', 'false'],
     buildMode: ['safe', 'full', 'none'], configuration: ['Debug', 'Release'], openBrowser: ['true', 'false'],
   };
   const targets = {
@@ -79,6 +97,7 @@
     projectPath: 'Enter the Web Forms project (.csproj) path.',
     webDir: 'Enter the Web project directory.',
     port: 'Enter a whole number from 1 to 65535.',
+    lanAddress: 'Enter a valid IPv4 address for your network adapter.',
     appHostConfig: 'Enter the applicationhost.config path.',
     siteName: 'Select or enter the IIS Express site name.',
     attachPid: 'Enter a valid process ID to attach.',
@@ -99,6 +118,13 @@
   const siteName = (site) => text(site.name || site.siteName);
   const flag = (value) => value === true || value === 'true';
 
+  function validLanAddress(value) {
+    const octets = value.split('.');
+    const first = Number(octets[0]);
+    return octets.length === 4 && octets.every((part) => /^(0|[1-9]\d{0,2})$/.test(part) && Number(part) <= 255)
+      && first >= 1 && first < 224 && first !== 127;
+  }
+
   let locale = 'en';
   let state = { ...defaults };
   let projects = [];
@@ -110,6 +136,11 @@
   let contextTimer;
   let errors = {};
   let lastChecked = '';
+  let lanCandidates = [];
+  let lanStatus = '';
+  let lanRequest;
+  let lanTimer;
+  let addressEdits = 0;
   const edited = new Set();
 
   const tr = (label) => /^zh(?:-|$)/i.test(locale) ? zh[label] || label : label;
@@ -189,7 +220,7 @@
 
   function writeControls() {
     for (const [key, control] of Object.entries(controls)) {
-      if (key === 'openBrowser') control.checked = state[key] === 'true';
+      if (control.type === 'checkbox') control.checked = state[key] === 'true';
       else if (control.value !== state[key]) control.value = state[key];
     }
   }
@@ -197,6 +228,7 @@
   function render() {
     const project = currentProject();
     const direct = state.launchMode === 'directory';
+    const lan = direct && flag(state.allowLan);
     const attach = state.launchMode === 'attach';
     const site = matchingSites().find((item) => sameSiteName(siteName(item), state.siteName));
     const mismatch = state.launchMode === 'applicationhost' && flag(site?.physicalPathMismatch);
@@ -208,6 +240,13 @@
     for (const node of form.querySelectorAll('[data-iis]')) node.hidden = attach;
     byId('attach-fields').hidden = !attach;
     byId('directory-fields').hidden = !direct;
+    byId('lan-fields').hidden = !direct;
+    byId('lan-address-field').hidden = !lan;
+    byId('lan-adapter-field').hidden = lanCandidates.length === 0;
+    setOptions(byId('lan-adapter'), lanCandidates.map(({ address, adapter }) =>
+      [address, adapter ? `${adapter} · ${address}` : address]), 'Select an IPv4 address', state.lanAddress.trim());
+    byId('detect-lan').disabled = Boolean(lanRequest) || !host?.runConfig;
+    byId('detect-lan-status').textContent = tr(lanStatus);
     byId('apphost-fields').hidden = direct || attach;
     byId('transform-warning').hidden = !flag(project?.hasBeforeBuildTransform);
     byId('stale-warning').hidden = !mismatch;
@@ -221,7 +260,8 @@
     const params = { ...Object.fromEntries(Object.entries(state).map(([key, value]) => [key, value.trim()])), resolvedBitness: resolved };
     if (attach) params.buildMode = 'none';
     const args = attach ? ['attach', '--pid', params.attachPid] : ['run', '--bitness', resolved,
-      ...(direct ? ['--path', params.webDir, '--port', params.port] : ['--config', params.appHostConfig, '--site', params.siteName]),
+      ...(lan ? ['--config', `<${tr('IIS Express config generated at launch')}>`, '--site', 'OpenIDEA-LAN']
+        : direct ? ['--path', params.webDir, '--port', params.port] : ['--config', params.appHostConfig, '--site', params.siteName]),
       '--clr', params.clrVersion,
       ...(params.outputEncoding === 'default' ? [] : ['--output-encoding', params.outputEncoding])];
     // Display a program plus argv, quoting values for readability without shell evaluation.
@@ -233,11 +273,18 @@
     } else if (direct) {
       if (!params.webDir) errors.webDir = tr(required.webDir);
       if (!/^\d{1,5}$/.test(params.port) || Number(params.port) < 1 || Number(params.port) > 65535) errors.port = tr(required.port);
+      if (lan && !validLanAddress(params.lanAddress)) errors.lanAddress = tr(required.lanAddress);
     } else {
       if (!params.appHostConfig) errors.appHostConfig = tr(required.appHostConfig);
       if (!params.siteName) errors.siteName = tr(required.siteName);
     }
     if (params.buildMode !== 'none' && !params.projectPath) errors.projectPath = tr(required.projectPath);
+    const address = byId('lan-url');
+    const start = /^https?:\/\//i.test(params.startPath) ? '/' : '/' + params.startPath.replace(/^\/+/, '');
+    const lanUrl = lan && !errors.lanAddress && !errors.port ? `http://${params.lanAddress}:${Number(params.port)}${start}` : '';
+    if (address.value !== lanUrl) byId('copy-lan-status').textContent = '';
+    address.value = lanUrl;
+    byId('lan-url-field').hidden = !lanUrl;
     for (const key of Object.keys(required)) {
       const error = byId(`${key}-error`);
       error.textContent = errors[key] || '';
@@ -281,12 +328,56 @@
     host.postMessage(JSON.stringify({ type: 'request-context', projectRoot }));
   }
 
+  function resetDetection() {
+    clearTimeout(lanTimer);
+    lanRequest = undefined;
+    lanCandidates = [];
+    lanStatus = '';
+  }
+
+  function detectLan() {
+    if (!host?.runConfig || lanRequest || state.launchMode !== 'directory' || !flag(state.allowLan)) return;
+    const requestId = globalThis.crypto.randomUUID?.() || Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-');
+    lanRequest = { id: requestId, edits: addressEdits };
+    lanCandidates = [];
+    lanStatus = 'Detecting local IPv4 addresses…';
+    refresh();
+    lanTimer = setTimeout(() => receiveLan({ requestId, result: { error: 'unavailable' } }), 10000);
+    host.postMessage(JSON.stringify({ type: 'detect-lan-addresses', requestId }));
+  }
+
+  function receiveLan({ requestId, result }) {
+    if (!lanRequest || lanRequest.id !== requestId) return;
+    const canFill = addressEdits === lanRequest.edits && !state.lanAddress.trim();
+    clearTimeout(lanTimer);
+    lanRequest = undefined;
+    lanCandidates = list(result?.addresses).filter(({ address }) => typeof address === 'string' && validLanAddress(address));
+    if (lanCandidates.length === 1 && canFill) {
+      state.lanAddress = lanCandidates[0].address;
+      edited.delete('lanAddress');
+    }
+    if (!lanCandidates.length) {
+      lanStatus = result?.error === 'permission'
+        ? 'Allow ipconfig.exe in the WebForms plugin permissions and detect again, or enter the IPv4 address manually.'
+        : result?.error ? 'Could not detect local IPv4 addresses. Detect again or enter the address manually.'
+          : 'No LAN IPv4 address was detected. Check your network connection or enter the address manually.';
+      showError(tr(lanStatus));
+    } else if (state.lanAddress.trim() && !lanCandidates.some(({ address }) => address === state.lanAddress.trim())) {
+      lanStatus = 'The saved IPv4 address was not detected. Select a current address or enter it manually.';
+    } else {
+      lanStatus = lanCandidates.length > 1 ? 'Choose the adapter connected to the same network as the other device.' : '';
+    }
+    refresh({ patch: lanCandidates.length === 1 && canFill });
+  }
+
   function loadSnapshot(snapshot) {
     if (!snapshot || typeof snapshot !== 'object') return;
     const nextRoot = snapshot.projectRoot ?? null;
     const nextKey = JSON.stringify([nextRoot, snapshot.id, snapshot.template]);
-    if (configKey !== nextKey) {
+    const changedConfig = configKey !== nextKey;
+    if (changedConfig) {
       edited.clear();
+      resetDetection();
       lastChecked = '';
       configKey = nextKey;
     }
@@ -302,6 +393,7 @@
       requestContext(root);
     }
     refresh();
+    if (changedConfig) detectLan();
   }
 
   function receive(raw) {
@@ -309,6 +401,10 @@
     try {
       message = typeof raw === 'string' ? JSON.parse(raw) : raw;
     } catch {
+      return;
+    }
+    if (message?.type === 'lan-addresses') {
+      receiveLan(message);
       return;
     }
     if (message?.type !== 'context' || ('projectRoot' in message && message.projectRoot !== root)) return;
@@ -330,17 +426,58 @@
     refresh({ committed: invalid });
   });
 
+  byId('detect-lan').addEventListener('click', detectLan);
+  byId('lan-adapter').addEventListener('change', (event) => {
+    if (!event.target.value) return;
+    addressEdits++;
+    state.lanAddress = event.target.value;
+    lanStatus = '';
+    refresh({ patch: true });
+  });
+
+  byId('copy-lan-url').addEventListener('click', async () => {
+    const address = byId('lan-url');
+    try {
+      await navigator.clipboard.writeText(address.value);
+      byId('copy-lan-status').textContent = tr('Address copied.');
+    } catch {
+      address.focus();
+      address.select();
+      if (document.execCommand?.('copy')) {
+        byId('copy-lan-status').textContent = tr('Address copied.');
+      } else {
+        showError(tr('Could not copy the address automatically. Press Ctrl+C to copy the selected address.'));
+      }
+    }
+  });
+
   for (const [key, control] of Object.entries(controls)) {
     const isText = control.type === 'text';
     control.addEventListener(isText ? 'input' : 'change', () => {
       edited.add(key);
-      state[key] = key === 'openBrowser' ? String(control.checked) : control.value;
+      state[key] = control.type === 'checkbox' ? String(control.checked) : control.value;
+      if (key === 'lanAddress') {
+        addressEdits++;
+        if (!lanRequest) lanStatus = '';
+      }
+      if ((key === 'allowLan' || key === 'launchMode') && (state.launchMode !== 'directory' || !flag(state.allowLan))) {
+        resetDetection();
+      }
       if (key === 'projectPath') projectChanged();
       const modeFields = { directory: ['webDir', 'port'], applicationhost: ['appHostConfig', 'siteName'], attach: ['attachPid'] };
       const committed = key === 'launchMode' ? modeFields[state.launchMode] : [key];
       refresh({ patch: true, committed: isText ? [] : committed.filter((field) => edited.has(field)) });
+      if (key === 'allowLan' || key === 'launchMode') detectLan();
     });
     if (isText && key in required) {
+      if (key === 'lanAddress') {
+        control.addEventListener('blur', (event) => {
+          // Let users correct the address through detection or the adapter list.
+          if (!state.lanAddress.trim() || event.relatedTarget?.closest('#lan-address-field, #allowLan, #launchMode')) return;
+          if (errors.lanAddress) showError(errors.lanAddress);
+        });
+        continue;
+      }
       control.addEventListener('change', () => {
         const stamp = JSON.stringify([key, state[key], errors[key]]);
         if (errors[key] && stamp !== lastChecked) showError(errors[key]);
@@ -368,6 +505,7 @@
     populateProjectDefaults(false);
     refresh({ patch: true });
     controls.webDir.focus();
+    detectLan();
   });
 
   translate();

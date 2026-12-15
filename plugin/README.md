@@ -1,6 +1,6 @@
 # .NET Framework & WebForms for OpenIDEA
 
-`kylinyz.netfx-webforms` 0.3.3 支持在 Windows 上用 OpenIDEA 插件 API 1.21 开发 .NET Framework 4.5–4.8 ASP.NET Web Forms 应用，需要 `netfxdbg >= 0.4.0`。
+`kylinyz.netfx-webforms` 0.3.4 支持在 Windows 上用 OpenIDEA 插件 API 1.21 开发 .NET Framework 4.5–4.8 ASP.NET Web Forms 应用，需要 `netfxdbg >= 0.4.0`。
 
 IIS Express 配置的「输出编码」可选择默认、GBK 或 UTF-8。显式选择 GBK 或 UTF-8 需要 `netfxdbg >= 0.4.2`。调试控制台直接接收解码后的文本。使用「运行」启动时，`netfxdbg` 将显式编码的输出转为 UTF-8，OpenIDEA 的全局控制台默认编码应设为 UTF-8。
 
@@ -10,6 +10,8 @@ IIS Express 配置的「输出编码」可选择默认、GBK 或 UTF-8。显式�
 4. 默认使用 **Safe Build**，跳过 `BeforeBuild`。**Full Build** 执行标准构建，可能运行项目的 `Web.config` 转换。面板还支持清理、重新生成和生成整个解决方案。构建期间可查看 **WebForms** 输出，结束后可从 IDE 诊断定位编译错误和警告。
 
 **Services → IIS Express** 显示已发现的项目、站点和当前运行会话。**WebForms** 项目树将代码隐藏文件、Designer 与配置转换文件归组。按 `Ctrl+Alt+W` 循环打开标记、代码隐藏和 Designer 文件。Run Anything 支持 `webforms scan`、`webforms build-safe`、`webforms clean`、`webforms rebuild`、`webforms build-solution` 和 `webforms health` 等操作。
+
+在「直接目录 + 端口」中开启 **允许局域网访问**，允许插件调用 `ipconfig.exe` 后会自动检测本机 IPv4。只有一个可用地址时自动填入，有多个时可从网卡列表选择，也可手填或点「重新检测」。运行和调试前会复查已保存的地址。运行或调试启动后，同网设备可打开表单中可复制的访问地址。在插件权限中允许读取所选 IIS Express 位数对应的模板，可选授予运行输出权限以识别端口占用和 HTTP 地址注册错误。若本机可以用 IPv4 访问而同网设备不能，请检查设备所在网络及 Windows 防火墙的入站设置。若 Windows 拒绝注册 HTTP 地址，请让管理员核对该 IPv4 和端口的 URL ACL。
 
 在项目树中选择目标目录，运行 **WebForms：新建 WebForms 项…**，可以创建页面（`.aspx`）、用户控件（`.ascx`）或通用处理程序（`.ashx`）。向导生成对应文件并将它们登记到所属 `.csproj` 中，需要授予可选的 `project.write` 权限。
 

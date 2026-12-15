@@ -39,6 +39,20 @@
           <label><span data-text="Web project directory">Web project directory</span><input id="webDir" type="text" maxlength="4096" aria-describedby="webDir-error" spellcheck="false" required><span id="webDir-error" class="error" hidden></span></label>
           <label><span data-text="IIS Express port (1–65535)">IIS Express port (1–65535)</span><input id="port" type="text" inputmode="numeric" maxlength="5" placeholder="8088" aria-describedby="port-error" required><span id="port-error" class="error" hidden></span></label>
         </div>
+        <div id="lan-fields" class="fields" hidden>
+          <label class="checkbox wide"><input id="allowLan" type="checkbox"><span data-text="Allow LAN access">Allow LAN access</span></label>
+          <div id="lan-address-field" class="lan-url" hidden>
+            <label><span id="lan-address-label" data-text="Local IPv4 address">Local IPv4 address</span><input id="lanAddress" type="text" inputmode="decimal" maxlength="15" aria-labelledby="lan-address-label" aria-describedby="lanAddress-error" spellcheck="false"><span id="lanAddress-error" class="error" hidden></span></label>
+            <label id="lan-adapter-field" hidden><span data-text="Detected network adapters">Detected network adapters</span><select id="lan-adapter"></select></label>
+            <button id="detect-lan" type="button" data-text="Detect again">Detect again</button>
+            <span id="detect-lan-status" class="muted" role="status"></span>
+          </div>
+          <div id="lan-url-field" class="lan-url" hidden>
+            <label><span data-text="Address for other devices">Address for other devices</span><input id="lan-url" type="text" readonly></label>
+            <button id="copy-lan-url" type="button" data-text="Copy address">Copy address</button>
+            <span id="copy-lan-status" class="muted" role="status"></span>
+          </div>
+        </div>
         <div id="apphost-fields" class="fields" hidden>
           <label><span data-text="applicationhost.config path">applicationhost.config path</span><input id="appHostConfig" type="text" list="config-paths" maxlength="4096" aria-describedby="appHostConfig-error" spellcheck="false" required><datalist id="config-paths"></datalist><span id="appHostConfig-error" class="error" hidden></span></label>
           <label><span data-text="Discovered sites">Discovered sites</span><select id="site-choice"></select></label>

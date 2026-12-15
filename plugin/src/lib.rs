@@ -1,4 +1,5 @@
 pub mod diagnostics;
+mod lan_launch;
 pub mod project_view;
 pub mod run_config;
 pub mod scaffold;
@@ -27,6 +28,8 @@ struct LaunchInfo {
     args: Vec<String>,
     url: Option<String>,
     open_browser_on_run_started: bool,
+    lan_url: Option<String>,
+    lan_startup: Option<lan_launch::StartupOutput>,
 }
 
 #[derive(Default)]
@@ -567,9 +570,29 @@ impl Plugin for WebFormsPlugin {
                         refresh = true;
                     }
                 }
+                Event::Other { kind, data } if kind == "run-output" => {
+                    if let Ok(output) = serde_json::from_str::<openidea_plugin::RunOutputEvent>(data)
+                        && let Some(run) = self.running.get_mut(&output.run_id)
+                        && let (Some(url), Some(startup)) = (&run.lan_url, run.lan_startup.as_mut())
+                    {
+                        startup.push(&output.text);
+                        if !startup.reported && startup.registration_failed() {
+                            startup.reported = true;
+                            lan_launch::report_startup_failure(url, startup);
+                        }
+                    }
+                }
                 Event::Other { kind, .. } if kind == "run-exited" => {
-                    if let Some(exit) = event.run_exited() {
-                        refresh |= self.running.remove(&exit.id).is_some();
+                    if let Some(exit) = event.run_exited()
+                        && let Some(run) = self.running.remove(&exit.id)
+                    {
+                        refresh = true;
+                        if let (Some(url), Some(startup)) = (&run.lan_url, run.lan_startup)
+                            && !exit.killed && !startup.reported && !startup.ready()
+                            && (exit.status != Some(0) || startup.failed())
+                        {
+                            lan_launch::report_startup_failure(url, &startup);
+                        }
                     }
                 }
                 Event::FilesChanged(change) => {
