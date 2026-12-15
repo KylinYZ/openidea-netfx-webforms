@@ -295,19 +295,20 @@ pub(crate) fn tags(content: &str) -> impl Iterator<Item = XmlTag<'_>> {
     let mut rest = content.trim_start_matches('\u{feff}');
     std::iter::from_fn(move || {
         loop {
-            let (_, start) = rest.split_once('<')?;
+            let start = &rest[memchr::memchr(b'<', rest.as_bytes())? + 1..];
             if let Some(comment) = start.strip_prefix("!--") {
                 rest = after_comment(comment);
                 continue;
             }
             let mut tail = start;
             let end = loop {
-                let offset = tail.find(['>', '\'', '"'])?;
-                let (delimiter, after) = tail[offset..].split_at(1);
-                if delimiter == ">" {
+                let offset = memchr::memchr3(b'>', b'\'', b'"', tail.as_bytes())?;
+                let delimiter = tail.as_bytes()[offset];
+                if delimiter == b'>' {
                     break start.len() - tail.len() + offset;
                 }
-                tail = after.split_once(delimiter)?.1;
+                let after = &tail[offset + 1..];
+                tail = &after[memchr::memchr(delimiter, after.as_bytes())? + 1..];
             };
             let source = start[..end].trim();
             rest = &start[end + 1..];

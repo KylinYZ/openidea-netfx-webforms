@@ -6,7 +6,7 @@
 
 Develop, build, run, and debug **.NET Framework 4.5–4.8 ASP.NET WebForms** on Windows with OpenIDEA. This project combines the MIT-licensed `netfxdbg` debugger with the `kylinyz.netfx-webforms` plugin.
 
-当前版本为插件 `0.3.4` 与调试工具 `netfxdbg 0.4.2`。 / Current versions are plugin `0.3.4` and `netfxdbg 0.4.2`.
+当前版本为插件 `0.3.5` 与调试工具 `netfxdbg 0.4.2`。 / Current versions are plugin `0.3.5` and `netfxdbg 0.4.2`.
 
 ## 功能 / Features
 

@@ -1,6 +1,6 @@
 id = "kylinyz.netfx-webforms"
 name = ".NET Framework & WebForms"
-version = "0.3.4"
+version = "0.3.5"
 description = "Develop, build, run, and debug .NET Framework 4.5–4.8 ASP.NET Web Forms projects in OpenIDEA with VS MSBuild, IIS Express (x86/x64), and netfxdbg."
 authors = ["kylinyz"]
 homepage = "https://github.com/KylinYZ/openidea-netfx-webforms"

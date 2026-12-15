@@ -105,6 +105,37 @@ public sealed class IterationTwoTests : IClassFixture<BuiltFixtures>
         }
         throw new TimeoutException("IIS Express did not listen.");
     }
+
+    private static async Task<string?> ProbeConfiguredSiteStartup(HttpClient client, int port, Process process)
+    {
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        var lastFailure = "No response received.";
+        try
+        {
+            while (!process.HasExited)
+            {
+                try
+                {
+                    using var response = await client.GetAsync($"http://localhost:{port}/Default.aspx", deadline.Token);
+                    if (response.StatusCode == HttpStatusCode.OK) return null;
+                    var body = await response.Content.ReadAsStringAsync(deadline.Token);
+                    lastFailure = $"HTTP {(int)response.StatusCode} {response.ReasonPhrase}: {body[..Math.Min(body.Length, 2048)]}";
+                    if (response.StatusCode != HttpStatusCode.ServiceUnavailable) return lastFailure;
+                }
+                catch (HttpRequestException error) when (error.HttpRequestError == HttpRequestError.ConnectionError)
+                {
+                    lastFailure = error.Message;
+                }
+                // HTTP.sys can accept requests while the configured IIS Express site is still starting.
+                await Task.Delay(100, deadline.Token);
+            }
+            return $"netfxdbg exited with code {process.ExitCode}. Last probe: {lastFailure}";
+        }
+        catch (OperationCanceledException) when (deadline.IsCancellationRequested)
+        {
+            return $"IIS Express did not return HTTP 200 within 15 seconds. Last probe: {lastFailure}";
+        }
+    }
     [Theory]
     [InlineData("45", "x86")]
     [InlineData("45", "x64")]
@@ -440,12 +471,22 @@ public sealed class IterationTwoTests : IClassFixture<BuiltFixtures>
                 foreach (var argument in new[] { "run", "--bitness", bitness, "--config", config, "--site", "Fixture", "--clr", "v4.0" }) process.StartInfo.ArgumentList.Add(argument);
                 process.Start(); job.AssignProcess(process);
                 var output = process.StandardOutput.ReadToEndAsync(); var error = process.StandardError.ReadToEndAsync();
-                using var probe = new HttpClient { Timeout = TimeSpan.FromSeconds(90) };
-                using (var served = await HttpGet(probe, port)) Assert.Equal(HttpStatusCode.OK, served.StatusCode);
-                Assert.False(process.HasExited);
-                job.Kill(); await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(15));
-                await Task.WhenAll(output, error);
-                await AssertNoNewIisExpress(before);
+                using var probe = new HttpClient(new HttpClientHandler { UseProxy = false });
+                string? failure;
+                try
+                {
+                    failure = await ProbeConfiguredSiteStartup(probe, port, process);
+                    if (failure == null && process.HasExited)
+                        failure = $"netfxdbg exited with code {process.ExitCode} after serving the page.";
+                }
+                finally
+                {
+                    job.Kill();
+                    await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(15));
+                    await AssertNoNewIisExpress(before);
+                }
+                var logs = await Task.WhenAll(output, error).WaitAsync(TimeSpan.FromSeconds(15));
+                Assert.True(failure == null, $"{failure}\nstdout:\n{logs[0]}\nstderr:\n{logs[1]}");
             }
             await using var dap = new DapClient();
             await dap.Request("initialize");
